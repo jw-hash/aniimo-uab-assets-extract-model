@@ -153,8 +153,8 @@ cache/                     资源索引、角色表、材质引用、错误清�
 Textures/                 提取贴图（有成功解码的引用）
 PlatformFix/              PlatformData 归档与映射
 *.zip                     UnityPy 分片资源
-V5/NLA120_Aligned/base/   基础装配缓存（不是最终交付）
 V5/NLA120_MirrorX/        最终 X 镜像 120 fps 独立 NLA 工程及报告
+V5/.work/base/Blender/    隐藏的增量构建缓存，不单独发布或提供下载
 .tmp/                     单任务临时目录，不提供下载
 ```
 

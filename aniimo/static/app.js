@@ -443,25 +443,38 @@ document.querySelectorAll(".node>header").forEach(header => {
     const collapsed = node.classList.toggle("collapsed");
     toggle.textContent = collapsed ? "+" : "−"; toggle.setAttribute("aria-expanded", String(!collapsed));
   });
-  // Desktop: drag a node by its colored header. Double-click resets its position.
-  let drag = null;
+  // Desktop: drag from the original layout position. Use absolute deltas so
+  // layout changes under the pointer cannot feed back into the movement.
+  let offsetX = 0, offsetY = 0, drag = null;
+  const paintNode = () => { node.style.transform = offsetX || offsetY ? `translate(${offsetX}px, ${offsetY}px)` : ""; };
   header.addEventListener("dblclick", event => {
     if (event.target.closest("button")) return;
-    node.style.transform = ""; node.style.zIndex = "";
+    offsetX = offsetY = 0; node.style.zIndex = ""; paintNode();
   });
   header.addEventListener("pointerdown", event => {
     if (window.matchMedia("(max-width:1050px)").matches || event.button !== 0 || event.target.closest("button")) return;
-    drag = {x:event.clientX, y:event.clientY, dx:0, dy:0};
-    header.setPointerCapture(event.pointerId);
+    event.preventDefault();
+    drag = {id:event.pointerId, x:event.clientX, y:event.clientY, originX:offsetX, originY:offsetY};
+    window.addEventListener("pointermove", moveDrag, true);
+    window.addEventListener("pointerup", endDrag, true);
+    window.addEventListener("pointercancel", endDrag, true);
+    window.addEventListener("blur", endDrag);
   });
-  header.addEventListener("pointermove", event => {
-    if (!drag) return;
-    drag.dx += event.clientX - drag.x; drag.dy += event.clientY - drag.y; drag.x = event.clientX; drag.y = event.clientY;
-    if (Math.abs(drag.dx) + Math.abs(drag.dy) < 6) return;
-    node.classList.add("dragging"); node.style.transform = `translate(${drag.dx}px, ${drag.dy}px)`;
-  });
-  const endDrag = () => { drag = null; node.classList.remove("dragging"); };
-  header.addEventListener("pointerup", endDrag); header.addEventListener("pointercancel", endDrag);
+  function moveDrag(event) {
+    if (!drag || event.pointerId !== drag.id) return;
+    const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
+    if (!node.classList.contains("dragging") && Math.abs(dx) + Math.abs(dy) < 5) return;
+    offsetX = drag.originX + dx; offsetY = drag.originY + dy;
+    node.classList.add("dragging"); paintNode();
+  }
+  function endDrag(event) {
+    if (!drag || (event?.pointerId !== undefined && event.pointerId !== drag.id)) return;
+    drag = null; node.classList.remove("dragging");
+    window.removeEventListener("pointermove", moveDrag, true);
+    window.removeEventListener("pointerup", endDrag, true);
+    window.removeEventListener("pointercancel", endDrag, true);
+    window.removeEventListener("blur", endDrag);
+  }
 });
 
 // Drag the sidebar edge, or use keyboard arrows. Width is kept in this browser.

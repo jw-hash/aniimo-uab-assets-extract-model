@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from aniimo.jobs import Jobs, commands
+from aniimo.pipeline.pipeline_paths import output_paths
 from aniimo.server import Server
 from aniimo.settings import UserError, job_config
 
@@ -40,6 +41,13 @@ class WorkbenchTest(unittest.TestCase):
         stages = commands(cfg, 'blender')
         self.assertEqual([s for s, _ in stages], ['scan', 'export', 'platform', 'assemble', 'nla', 'catalog'])
         self.assertEqual(stages[4][1][-2:], ['10373', 'sample'])
+
+    def test_blender_intermediate_is_private_build_state(self):
+        project = self.root / 'project'
+        with patch.dict('os.environ', {'ANIIMO_OUTPUT': str(project)}):
+            base, final = output_paths()
+        self.assertEqual(base.relative_to(project).as_posix(), 'V5/.work/base/Blender')
+        self.assertEqual(final.relative_to(project).as_posix(), 'V5/NLA120_MirrorX')
 
     def test_queue_cancel_interrupt_and_replay(self):
         q = Jobs(self.root / 'state', '', start=False)

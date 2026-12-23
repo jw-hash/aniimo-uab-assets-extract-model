@@ -28,7 +28,8 @@ def cache_root():
 
 def output_paths():
     v5 = project_root() / 'V5'
-    return v5 / 'NLA120_Aligned' / 'base' / 'Blender', v5 / 'NLA120_MirrorX'
+    # Intermediate projects are private build state, not a second deliverable.
+    return v5 / '.work' / 'base' / 'Blender', v5 / 'NLA120_MirrorX'
 
 
 def root_motion():
