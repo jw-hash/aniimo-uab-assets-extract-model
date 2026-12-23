@@ -1,0 +1,6 @@
+"""Prevent coincident transparent shells over skin where growth is absent."""
+def refine(tree):
+ if tree.get('aniimo_shell_version',0)>=2:return
+ nodes=tree.nodes;link=tree.links.new;capture=next(n for n in nodes if n.bl_idname=='GeometryNodeCaptureAttribute');inst=next(n for n in nodes if n.bl_idname=='GeometryNodeInstanceOnPoints');length=capture.inputs['Length'].links[0].from_socket
+ cut=nodes.new('ShaderNodeMath');cut.operation='LESS_THAN';cut.label='No growth • prune bare faces';cut.location=(760,-100);cut.inputs[1].default_value=.000025;link(capture.outputs['Length'],cut.inputs[0]);delete=nodes.new('GeometryNodeDeleteGeometry');delete.domain='FACE';delete.mode='ALL';delete.location=(800,790);delete.label='Skip bare skin';link(capture.outputs['Geometry'],delete.inputs['Geometry']);link(cut.outputs[0],delete.inputs['Selection']);link(delete.outputs['Geometry'],inst.inputs['Instance'])
+ height=next(n for n in nodes if n.bl_idname=='ShaderNodeMath' and any(l.from_socket==capture.outputs['Length'] for s in n.inputs for l in s.links));floor=nodes.new('ShaderNodeMath');floor.operation='MAXIMUM';floor.label='Avoid coplanar shells';floor.inputs[1].default_value=.0004;floor.location=(1040,-50);link(capture.outputs['Length'],floor.inputs[0]);link(floor.outputs[0],height.inputs[1]);tree['aniimo_shell_version']=2

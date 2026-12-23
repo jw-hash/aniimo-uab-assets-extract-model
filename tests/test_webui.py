@@ -1,0 +1,90 @@
+import http.client
+import json
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+from threading import Thread
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from aniimo.jobs import Jobs, commands
+from aniimo.server import Server
+from aniimo.settings import UserError, job_config
+
+
+class WorkbenchTest(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.source = self.root / '游戏 assets'
+        self.dest = self.root / '输出 results'
+        self.source.mkdir()
+        self.opts = dict(input_dir=str(self.source), output_dir=str(self.dest), asset_platform='android', pipeline='scan')
+
+    def test_config_platform_and_validation(self):
+        config, android = job_config(self.opts)
+        _, windows = job_config(dict(self.opts, asset_platform='windows'))
+        self.assertNotEqual(android, windows)
+        self.assertEqual(config['input_dir'], str(self.source))
+        for override in (
+            {'characters': ['../escape']}, {'jobs': True}, {'options': {'shell': True}},
+            {'output_dir': str(self.source / 'out')}, {'input_dir': str(self.root / 'missing')},
+        ):
+            with self.subTest(override=override), self.assertRaises(UserError):
+                job_config(dict(self.opts, **override))
+
+    def test_pipeline_mapping(self):
+        cfg, _ = job_config(dict(self.opts, pipeline='all', characters=['10373'], options={'sample': True}))
+        stages = commands(cfg, 'blender')
+        self.assertEqual([s for s, _ in stages], ['scan', 'export', 'platform', 'assemble', 'nla', 'catalog'])
+        self.assertEqual(stages[4][1][-2:], ['10373', 'sample'])
+
+    def test_queue_cancel_interrupt_and_replay(self):
+        q = Jobs(self.root / 'state', '', start=False)
+        mock_deps = {'UnityPy': '1', 'numpy': '1', 'PIL': '1'}
+        with patch('aniimo.jobs.dependencies', return_value=mock_deps):
+            j = q.submit(self.opts)
+            self.assertEqual(q.cancel(j['id'])['status'], 'cancelled')
+            j2 = q.submit(self.opts)
+        q.event(j2['id'], 'scan', 'info', '第一行')
+        q.event(j2['id'], 'scan', 'warning', '第二行')
+        a, b = q.events(j2['id'])
+        self.assertEqual(q.events(j2['id'], a['seq']), [b])
+        q.close()
+        restored = Jobs(self.root / 'state', '', start=False)
+        self.addCleanup(restored.close)
+        self.assertEqual(restored.get(j2['id'])['status'], 'interrupted')
+
+    def test_api_and_origin(self):
+        q = Jobs(self.root / 'state', '', start=False)
+        self.addCleanup(q.close)
+        server = Server(('127.0.0.1', 0), q, [self.root])
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        conn = http.client.HTTPConnection('127.0.0.1', server.http_port, timeout=6)
+        self.addCleanup(conn.close)
+
+        def call(method, path, data=None, **headers):
+            if data is not None:
+                data = json.dumps(data).encode()
+                headers['Content-Type'] = 'application/json'
+            conn.request(method, path, data, headers)
+            r = conn.getresponse()
+            return r.status, r.read()
+
+        self.assertEqual(call('GET', '/api/env')[0], 200)
+        self.assertEqual(call('GET', '/api/env', Host='wrong.test')[0], 403)
+        self.assertEqual(call('GET', '/api/env', Origin='https://wrong.test')[0], 403)
+        self.assertEqual(call('POST', '/api/check', self.opts)[0], 400)
+        auth = {'X-Token': server.token}
+        self.assertEqual(call('POST', '/api/check', self.opts, **auth)[0], 200)
+        self.assertEqual(call('POST', '/api/browse', {'path': str(self.source)}, **auth)[0], 200)
+        self.assertEqual(call('POST', '/api/browse', {'path': str(self.root.parent)}, **auth)[0], 400)
+
+
+if __name__ == '__main__':
+    unittest.main()

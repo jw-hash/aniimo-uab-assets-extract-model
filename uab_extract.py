@@ -39,6 +39,10 @@ from collections import Counter
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 
+if getattr(sys.flags, "safe_path", sys.flags.isolated):
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from aniimo.legacy import output_file, output_path, safe_component, separate_output
+
 try:
     import UnityPy
 except ImportError:  # pragma: no cover
@@ -66,16 +70,12 @@ DEFAULT_TYPES = ("Texture2D,Sprite,Mesh,TextAsset,AudioClip,Font,Shader,"
 TEXT_EXTS = {".txt", ".json", ".xml", ".lua", ".csv", ".tsv", ".html", ".yaml", ".yml",
              ".bytes", ".proto", ".md", ".ini", ".cfg", ".sql"}
 
-_BAD_CHARS = re.compile(r'[<>:"|?*\x00-\x1f]')
-
-
 # --------------------------------------------------------------------------- #
 # 通用小工具
 # --------------------------------------------------------------------------- #
 def safe_part(s: str, maxlen: int = 120) -> str:
     """把单个名字清理成各系统都能用的文件/目录名。"""
-    s = _BAD_CHARS.sub("_", str(s).replace("/", "_").replace("\\", "_")).strip(" .")
-    return s[:maxlen] or "_"
+    return safe_component(s, maxlen)
 
 
 def safe_rel_parts(path_str: str) -> list[str]:
@@ -93,7 +93,7 @@ def json_default(o):
 
 
 def write_json(path: Path, obj) -> None:
-    with open(path, "w", encoding="utf-8", newline="\n") as f:
+    with open(output_file(path.parent, path.name), "w", encoding="utf-8", newline="\n") as f:
         json.dump(obj, f, ensure_ascii=False, indent=2, default=json_default)
 
 
@@ -104,7 +104,7 @@ def write_text(path: Path, text: str) -> None:
 
 def with_ext(base: Path, ext: str) -> Path:
     """在末尾追加扩展名（不用 with_suffix，避免名字里带点时被截断）。"""
-    return Path(str(base) + ext)
+    return output_file(base.parent, base.name + ext)
 
 
 def peek_name(obj) -> str:
@@ -275,7 +275,9 @@ def w_audio(obj, data, base, ctx):
         raise ValueError("没有可用的采样数据（流式音频的 .resS 可能不在包内）")
     out = []
     for name, raw in samples.items():
-        ext = Path(name).suffix or ".wav"
+        ext = Path(name).suffix
+        if not re.fullmatch(r"\.[A-Za-z0-9]{1,10}", ext):
+            ext = ".wav"
         stem = base if len(samples) == 1 else Path(str(base) + "_" + safe_part(Path(name).stem))
         p = with_ext(stem, ext)
         p.write_bytes(raw)
@@ -344,7 +346,7 @@ def plan_base(tname, name, pid, cpaths, counts, used):
         dirs, fname = parts[:-1], parts[-1]
         stem, cext = os.path.splitext(fname)
         cext = cext.lower()
-        leaf = (stem or fname) if (counts.get(cp, 1) == 1 or not name) else safe_part(name)
+        leaf = safe_part(stem or fname) if (counts.get(cp, 1) == 1 or not name) else safe_part(name)
         rel = Path(*dirs, leaf) if dirs else Path(leaf)
     else:
         rel = Path("_nopath", safe_part(tname), safe_part(name or f"{tname}_{pid}"))
@@ -381,9 +383,9 @@ def do_extract(env, outdir: Path, opts, res, label):
             load_err = e
             name = peek_name(obj)
         rel, cext = plan_base(tname, name, pid, cpaths, counts, used)
-        base = outdir / rel
         entry["name"] = name
         try:
+            base = output_path(outdir, rel)
             base.parent.mkdir(parents=True, exist_ok=True)
             if load_err is not None:
                 raise load_err
@@ -395,6 +397,7 @@ def do_extract(env, outdir: Path, opts, res, label):
             msg = f"{type(e).__name__}: {e}"
             if opts["raw_fallback"]:
                 try:
+                    base = output_path(outdir, rel)
                     p = with_ext(base, ".bin")
                     p.write_bytes(bytes(obj.get_raw_data()))
                     entry.update(status="raw", files=[str(p.relative_to(outdir))], error=msg)
@@ -448,18 +451,18 @@ def process_file(path_str, input_root, out_root, opts):
             UnityPy.config.FALLBACK_UNITY_VERSION = opts["unity_version"]
         p = Path(path_str)
         fsize = p.stat().st_size
-        rel_parent = Path(os.path.relpath(p.parent, input_root)) if input_root else Path()
-        if str(rel_parent) == ".":
-            rel_parent = Path()
+        rel_parent = p.parent.relative_to(input_root) if input_root else Path()
+        rel_parent = Path(*(safe_part(part) for part in rel_parent.parts))
         spans = [(0, fsize)] if opts["no_split"] else locate_bundles(p)
         multi = len(spans) > 1
         for i, (off, size) in enumerate(spans):
             label = f"{p.stem}_{i:03d}" if multi else p.stem
-            outdir = Path(out_root) / rel_parent / label
-            if opts["mode"] == "extract" and opts["skip_existing"] and (outdir / "_index.json").exists():
-                res["note"] = "已存在，跳过"
-                continue
             try:
+                if opts["mode"] == "extract":
+                    outdir = output_path(out_root, rel_parent, safe_part(label))
+                    if opts["skip_existing"] and output_file(outdir, "_index.json").is_file():
+                        res["note"] = "已存在，跳过"
+                        continue
                 whole = (off == 0 and size == fsize)
                 env = UnityPy.load(str(p)) if whole else UnityPy.load(read_slice(p, off, size))
                 if not any(True for _ in env.objects):   # UnityPy 对无效数据不抛异常，只会得到空 env
@@ -514,15 +517,19 @@ def main():
     except Exception:
         pass
     a = parse_args()
-    out_root = Path(a.output).resolve()
     mode = "find" if a.find else ("list" if a.list else "extract")
+    try:
+        out_root = separate_output(a.inputs, a.output) if mode == "extract" else Path(a.output).resolve()
+    except (OSError, ValueError) as exc:
+        print(f"[!] {exc}", file=sys.stderr)
+        return 2
     opts = {
         "mode": mode, "types": a.types.strip() if a.types.strip().lower() != "all" else "all",
         "mesh_json": a.mesh_json, "skip_existing": a.skip_existing, "no_split": a.no_split,
         "raw_fallback": not a.no_raw_fallback, "unity_version": a.unity_version,
         "keywords": [k.strip().lower() for k in (a.find or "").split(",") if k.strip()],
     }
-    files = find_bundles(a.inputs, use_sniff=not a.no_sniff, skip_dir=out_root)
+    files = find_bundles(a.inputs, use_sniff=not a.no_sniff, skip_dir=out_root if mode == "extract" else None)
     if not files:
         print("[!] 没有找到任何 bundle 文件。可以去掉 --no-sniff，或直接传入具体文件。")
         return 1
@@ -595,7 +602,7 @@ def main():
         write_json(out_root / "_summary.json", {"totals": dict(tot), "types": dict(types),
                                                  "files": [{k: r[k] for k in ("file", "status", "bundles", "objects", "ok", "raw", "failed")} for r in results]})
         if errors:
-            with open(out_root / "errors.log", "w", encoding="utf-8") as f:
+            with open(output_file(out_root, "errors.log"), "w", encoding="utf-8") as f:
                 f.write("\n".join(errors) + "\n")
             print(f"有 {len(errors)} 条错误/回退记录，详见 {out_root / 'errors.log'}")
     return 0

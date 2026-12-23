@@ -65,6 +65,10 @@ from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
 
+if getattr(sys.flags, "safe_path", sys.flags.isolated):
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from aniimo.legacy import output_file, output_path, safe_component, separate_output
+
 import numpy as np
 
 try:
@@ -285,12 +289,12 @@ def decode_clip(tree, times=None, fps=30.0):
 def sniff(path):
     try:
         with open(path, "rb") as f:
-            return any(f.read(12).startswith(m) for m in MAGICS)
+            return f.read(12).startswith(MAGICS)
     except OSError:
         return False
 
 
-def list_bundles(inputs):
+def list_bundles(inputs, use_sniff=True):
     out = []
     for inp in inputs:
         p = Path(inp)
@@ -300,7 +304,7 @@ def list_bundles(inputs):
             for dp, _, fns in os.walk(p):
                 for fn in fns:
                     full = os.path.join(dp, fn)
-                    if fn.lower().endswith((".uab", ".ab", ".bundle", ".assetbundle", ".unity3d")) or sniff(full):
+                    if fn.lower().endswith((".uab", ".ab", ".bundle", ".assetbundle", ".unity3d", ".u3d")) or (use_sniff and sniff(full)):
                         out.append(full)
     return sorted(set(out))
 
@@ -518,7 +522,7 @@ def write_glb(path, doc, gl):
 # =========================================================================== #
 
 def safe_name(s):
-    return re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", str(s)).strip() or "_"
+    return safe_component(s)
 
 
 
@@ -834,13 +838,13 @@ if arms and body and pick:
 
 def find_blender(user_path):
     for c in ([user_path] if user_path else []) + [shutil.which("blender")]:
-        if c and os.path.exists(c):
+        if c and os.path.isfile(c) and (os.name != "nt" or Path(c).suffix.lower() == ".exe"):
             return c
     return None
 
 
 def to_fbx(glb, blender, log, fps=30.0, verify=True):
-    fbx = glb.with_suffix(".fbx")
+    fbx = output_file(glb.parent, glb.with_suffix(".fbx").name)
     with tempfile.TemporaryDirectory() as td:
         sp = Path(td) / "conv.py"
         sp.write_text(BLENDER_SCRIPT, encoding="utf-8")
@@ -1377,7 +1381,7 @@ def build_variant(args, char, vh, skel_parts, sel_recs, probes, clips, app, deco
 
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    glb = out_dir / f"{tag}.glb"
+    glb = output_file(out_dir, f"{tag}.glb")
     write_glb(glb, doc, gl)
     log(f"[6/6] 已写出 {glb}  ({glb.stat().st_size / 1e6:.2f} MB) | 骨骼 {n} | 部件 {len(parts)} | 动画 {len(anims)}")
 
@@ -1387,8 +1391,8 @@ def build_variant(args, char, vh, skel_parts, sel_recs, probes, clips, app, deco
            "verified": bool(parent[i] >= 0 and i not in guessed), "guessed": i in guessed,
            "confidence": round(float(conf[i]), 3),
            "world_pos_unity": [round(float(x), 5) for x in W[i][:3, 3]]} for i in range(n)]
-    json.dump(sk, open(out_dir / "skeleton.json", "w", encoding="utf-8"), ensure_ascii=False, indent=1)
-    json.dump({str(h): path_of.get(h, "") for h in H}, open(out_dir / "names_template.json", "w", encoding="utf-8"),
+    json.dump(sk, open(output_file(out_dir, "skeleton.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    json.dump({str(h): path_of.get(h, "") for h in H}, open(output_file(out_dir, "names_template.json"), "w", encoding="utf-8"),
               ensure_ascii=False, indent=1)
     json.dump({"character": char, "variant_hash": vh, "lod": args.lod,
                "parts": {P["name"]: P["mesh_name"] for P in parts}, "bones": n,
@@ -1398,7 +1402,7 @@ def build_variant(args, char, vh, skel_parts, sel_recs, probes, clips, app, deco
                                "clips_affected": len(rm_clips), "carriers": dict(rm_stat)},
                "part_offsets_baked": bake_info,
                "animations_applicable": len(app), "animations_written": len(anims),
-               "rest_pose_max_error_m": worst}, open(out_dir / "variant.json", "w", encoding="utf-8"),
+               "rest_pose_max_error_m": worst}, open(output_file(out_dir, "variant.json"), "w", encoding="utf-8"),
               ensure_ascii=False, indent=1)
     return {"glb": glb, "bones": n, "anims": len(anims), "guessed": len(guessed), "variant": vh, "tag": tag}
 
@@ -1461,7 +1465,8 @@ def run_char(args, char, meshes, clips, tos, plat, pool, log):
         miss = [(clips[i]["name"], len(p["binds"] & skel), len(p["binds"])) for i, p in enumerate(probes)
                 if not p.get("error") and i not in set(app)]
         if miss:
-            log("      不适配: " + ", ".join(f"{re.sub(r'^(?:Ani_)?[A-Za-z]+_\\d+_', '', n)}(命中{h}/{t}轨道)" for n, h, t in miss[:6])
+            miss_pat = re.compile(r"^(?:Ani_)?[A-Za-z]+_\d+_")
+            log("      不适配: " + ", ".join(f"{miss_pat.sub('', n)}(命中{h}/{t}轨道)" for n, h, t in miss[:6])
                 + (f" 等 {len(miss)} 个" if len(miss) > 6 else ""))
     need = sorted({i for v in variants for i in plan[v] if pat is None or pat.search(clips[i]["name"])}) if not args.no_anim else []
     if need:
@@ -1485,7 +1490,7 @@ def run_char(args, char, meshes, clips, tos, plat, pool, log):
             log(f"      [!] 该变体在 LOD{args.lod} 下没有可用部件，跳过")
             continue
         log(f"[1/6] 部件(LOD{args.lod}): " + ", ".join(f"{p}[{r['hash']}]" for p, r in sorted(sel.items())))
-        out_dir = Path(args.output) / f"{safe_name(char)}_{v}"
+        out_dir = output_path(args.output, f"{safe_name(char)}_{v}")
         r_ = build_variant(args, char, v, skel_parts, sel, probes, clips, plan[v], decoded, tos, plat, pool, out_dir, log)
         if r_:
             outs.append(r_)
@@ -1501,7 +1506,7 @@ def run(args, log):
     pool = ProcessPoolExecutor(max_workers=jobs) if jobs > 1 else None
     outs = []
     try:
-        files = list_bundles(args.inputs)
+        files = list_bundles(args.inputs, use_sniff=not args.no_sniff)
         log(f"[*] 发现 {len(files)} 个 bundle | 并行进程 {jobs}")
 
         def parent_id(tok):                                   # Parmon_1058301 -> Parmon_10583（衍生角色的本体编号）
@@ -1627,7 +1632,13 @@ def main():
     ap.add_argument("--fbx", action="store_true", help="同时转出 FBX（需要 Blender）")
     ap.add_argument("--blender", help="Blender 可执行文件路径（默认从 PATH 查找）")
     ap.add_argument("--no-verify", action="store_true", help="转出 FBX 后不回读校验")
+    ap.add_argument("--no-sniff", action="store_true", help="目录扫描时只按扩展名识别，不读文件头")
     args = ap.parse_args()
+    if not (args.list_characters or args.list_variants):
+        try:
+            args.output = str(separate_output(args.inputs, args.output))
+        except (OSError, ValueError) as exc:
+            ap.error(str(exc))
     return run(args, lambda s: print(s, flush=True))
 
 

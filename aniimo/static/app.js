@@ -1,0 +1,503 @@
+"use strict";
+
+const $ = id => document.getElementById(id);
+const token = document.querySelector('meta[name="aniimo-token"]').content;
+const pathFields = ["input-dir", "output-dir", "asset-platform"];
+const active = new Set(["queued", "pending", "running", "cancelling", "canceling"]);
+const labels = {queued:"排队中",pending:"等待执行",running:"运行中",cancelling:"正在取消",canceling:"正在取消",cancelled:"已取消",canceled:"已取消",succeeded:"成功",success:"成功",complete:"已完成",completed:"已完成",done:"已完成",failed:"失败",error:"失败",interrupted:"已中断"};
+const state = { characters:null, selected:new Set(), jobs:[], jobId:"", stream:null, nextEvent:0, results:false, browser:null, browseSeq:0, jobSeq:0, resultSeq:0, pathSeq:0, charSeq:0, timer:null, reconnect:null, drawerTrigger:null, mobile:false };
+
+function element(tag, text, className) {
+  const el = document.createElement(tag);
+  if (text !== undefined && text !== null) el.textContent = text;
+  if (className) el.className = className;
+  return el;
+}
+function notice(message, failure = false) {
+  const target = $("notice"); target.textContent = message; target.hidden = !message; target.classList.toggle("error", failure);
+}
+function readable(value) {
+  if (value == null || value === "") return "—";
+  if (typeof value === "boolean") return value ? "可用" : "不可用";
+  if (Array.isArray(value)) return value.map(readable).join("\n") || "—";
+  if (typeof value === "object") return Object.entries(value).map(([key, val]) => `${key}：${readable(val)}`).join("\n") || "—";
+  return String(value);
+}
+function filesize(bytes) {
+  if (bytes == null || bytes === "" || !Number.isFinite(Number(bytes))) return "";
+  let n = Number(bytes);
+  const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+  let unit = 0;
+  while (n >= 1024 && unit < units.length - 1) { n /= 1024; unit++; }
+  return `${n.toLocaleString("zh-CN", {maximumFractionDigits:1})} ${units[unit]}`;
+}
+function date(value) {
+  if (value == null || value === "") return "";
+  const dt = new Date(typeof value === "number" && Math.abs(value) < 1e12 ? value * 1000 : value);
+  return Number.isNaN(dt.valueOf()) ? String(value) : dt.toLocaleString("zh-CN", {hour12:false});
+}
+function localURL(value) {
+  if (!value || typeof value !== "string") return "";
+  try { const url = new URL(value, location.href); return url.origin === location.origin && ["http:", "https:"].includes(url.protocol) ? url.href : ""; }
+  catch { return ""; }
+}
+async function api(path, payload) {
+  const options = payload === undefined ? {} : {method:"POST", headers:{"Content-Type":"application/json", "X-Token":token}, body:JSON.stringify(payload)};
+  const response = await fetch(path, {...options, cache:"no-store"});
+  let data;
+  try { data = await response.json(); }
+  catch { throw new Error(`服务器未返回有效数据（HTTP ${response.status}）`); }
+  if (!response.ok) throw new Error(readable(data?.error ?? data?.message ?? data?.detail ?? `HTTP ${response.status}`));
+  return data;
+}
+async function withButton(button, fn, failed = error => notice(error.message, true)) {
+  button.disabled = true;
+  try { return await fn(); }
+  catch (error) { failed(error); }
+  finally { button.disabled = false; }
+}
+function paths() { return {input_dir:$("input-dir").value.trim(), output_dir:$("output-dir").value.trim(), asset_platform:$("asset-platform").value}; }
+function validPaths() { return ["input-dir", "output-dir"].every(id => $(id).reportValidity() && ($(id).value.trim() || (notice("请输入有效的目录。", true), false))); }
+function setConnection(message, mode) { const target = $("connection"); target.textContent = message; target.className = `connection ${mode}`; }
+async function refreshEnv(useDefaults = false) {
+  await withButton($("refresh-env"), async () => {
+    const env = await api("/api/env");
+    setConnection("服务已连接", "ok");
+    const pairs = [["平台",env.platform], ["版本",env.version], ["Python",env.python], ["Blender",env.blender || "未检测到（部分流程需要）"], ["依赖",env.dependencies && Object.fromEntries(Object.entries(env.dependencies).map(([name, version]) => [name, version || "未安装"]))]];
+    $("env-data").replaceChildren(...pairs.flatMap(([key,value]) => [element("dt",key),element("dd",readable(value))]));
+    const roots = Array.isArray(env.roots) ? env.roots : env.roots ? [env.roots] : [];
+    $("roots").replaceChildren(...roots.map(root => element("li", readable(root?.path ?? root))));
+    $("roots-details").hidden = !roots.length;
+    state.mobile = Boolean(env.mobile);
+    $("workers").max = state.mobile ? 2 : 16;
+    $("workers").placeholder = state.mobile ? "1（默认）" : "2（默认）";
+    $("mobile-hint").textContent = state.mobile
+      ? "Android：请手动填写本机服务有权限读取的客户端资源目录，以及可写的输出目录。其他应用的私有目录通常不可访问，请选择已合法导出的可读副本。浏览目录不会申请系统权限。"
+      : "浏览只显示服务端可访问的目录，不会上传浏览器所在设备上的文件。Android 上需手动指定本机服务有权限读取的客户端目录。";
+    if (useDefaults) {
+      if (!$("input-dir").value && !env.mobile && env.defaults?.input_dir) $("input-dir").value = env.defaults.input_dir;
+      if (!$("output-dir").value && env.defaults?.output_dir) $("output-dir").value = env.defaults.output_dir;
+    }
+  }, error => {
+    setConnection("环境检测失败", "error");
+    $("env-data").replaceChildren(element("dt", "错误"), element("dd", error.message, "error"));
+  });
+}
+
+function markPathsChanged() {
+  state.pathSeq++;
+  state.charSeq++;
+  $("check-result").textContent = "";
+  $("check-warnings").hidden = true;
+  state.characters = null;
+  state.selected.clear();
+  renderCharacters();
+}
+async function checkPaths() {
+  if (!validPaths()) return;
+  const seq = ++state.pathSeq;
+  $("check-result").textContent = "正在检查…";
+  $("check-warnings").hidden = true;
+  await withButton($("check-paths"), async () => {
+    const result = await api("/api/check", paths());
+    if (seq !== state.pathSeq) return;
+    $("check-result").textContent = [result.ok ? "检查通过" : "检查未通过", filesize(result.free_bytes) && `剩余 ${filesize(result.free_bytes)}`, result.project && `项目 ${readable(result.project)}`].filter(Boolean).join(" · ");
+    const warnings = Array.isArray(result.warnings) ? result.warnings : result.warnings ? [result.warnings] : [];
+    $("check-warnings").replaceChildren(...warnings.map(message => element("li",readable(message))));
+    $("check-warnings").hidden = !warnings.length;
+  }, error => { if (seq === state.pathSeq) $("check-result").textContent = error.message; });
+}
+
+async function browse(path) {
+  const session = state.browser;
+  if (!session) return;
+  const seq = ++state.browseSeq;
+  $("browse-status").textContent = "正在读取目录…";
+  $("browse-select").disabled = $("browse-parent").disabled = true;
+  $("browse-dirs").replaceChildren();
+  try {
+    const data = await api("/api/browse", {path});
+    if (seq !== state.browseSeq || state.browser !== session) return;
+    session.current = data.path || "";
+    session.parent = data.parent;
+    $("browse-path").value = session.current;
+    $("browse-select").disabled = !session.current;
+    $("browse-parent").disabled = data.parent == null || data.parent === data.path;
+    const dirs = Array.isArray(data.dirs) ? data.dirs : [];
+    $("browse-status").textContent = dirs.length ? `${dirs.length} 个目录${session.current ? "" : " · 请选择可访问的根目录"}` : "没有可显示的子目录。";
+    $("browse-dirs").replaceChildren(...dirs.map(dir => {
+      const button = element("button", `▸ ${dir.name || dir.path}`);
+      button.type = "button";
+      button.addEventListener("click", () => browse(dir.path));
+      return button;
+    }));
+  } catch (error) {
+    if (seq !== state.browseSeq || state.browser !== session) return;
+    $("browse-status").textContent = error.message;
+    if (path) {
+      const roots = element("button", "查看可访问的根目录");
+      roots.type = "button";
+      roots.addEventListener("click", () => browse(""));
+      $("browse-dirs").append(roots);
+    }
+  }
+}
+function openBrowser(target) {
+  state.browser = {target};
+  const path = $(target).value.trim();
+  $("browse-path").value = path;
+  $("browse-dialog").showModal();
+  browse(path);
+}
+function visibleCharacters() {
+  const query = $("character-search").value.trim().toLowerCase();
+  return (state.characters || []).filter(character => `${character.name ?? ""} ${character.id}`.toLowerCase().includes(query));
+}
+function updateCharacterCount() {
+  $("select-characters").disabled = !visibleCharacters().length;
+  $("clear-characters").disabled = !state.selected.size;
+  $("character-count").textContent = state.characters === null ? "未读取" : `已选 ${state.selected.size} / ${state.characters.length}`;
+  updatePipelineSummary();
+}
+function renderCharacters() {
+  const visible = visibleCharacters();
+  updateCharacterCount();
+  if (!visible.length) {
+    $("characters").replaceChildren(element("p", state.characters === null ? "尚无角色可显示" : state.characters.length ? "没有匹配的角色。" : "此路径尚无可用角色，请先扫描或建立索引。", "empty"));
+    return;
+  }
+  $("characters").replaceChildren(...visible.map(character => {
+    const id = String(character.id), label = element("label", null, "character"), input = element("input");
+    input.type = "checkbox"; input.checked = state.selected.has(id);
+    input.addEventListener("change", () => { if (input.checked) state.selected.add(id); else state.selected.delete(id); updateCharacterCount(); });
+    label.append(input);
+    const image = localURL(character.image);
+    if (image) {
+      const img = element("img"); img.alt = ""; img.loading = "lazy"; img.src = image; img.addEventListener("error", () => img.remove()); label.append(img);
+    }
+    const info = element("span");
+    const count = value => Array.isArray(value) ? value.length : value ?? "—";
+    info.append(element("strong",character.name || id),element("small",`${id} · 网格 ${count(character.meshes)} · 动画 ${count(character.clips)}`));
+    label.append(info);
+    return label;
+  }));
+}
+async function loadCharacters() {
+  if (!validPaths()) return;
+  const seq = ++state.charSeq;
+  $("character-count").textContent = "正在读取…";
+  await withButton($("load-characters"), async () => {
+    const data = await api("/api/characters", paths());
+    if (seq !== state.charSeq) return;
+    state.characters = Array.isArray(data.characters) ? data.characters.filter(character => character?.id != null) : [];
+    const available = new Set(state.characters.map(character => String(character.id)));
+    state.selected = new Set([...state.selected].filter(id => available.has(id)));
+    renderCharacters();
+    if (data.indexed === false) $("character-count").append(" · 未建立资源索引");
+  }, error => { if (seq === state.charSeq) $("character-count").textContent = error.message; });
+}
+
+function pipeline() { const selected = document.querySelector('input[name="pipeline"]:checked'); return selected.value === "custom" ? $("custom-pipeline").value : selected.value; }
+function scenarioName() {
+  const selected = document.querySelector('input[name="pipeline"]:checked');
+  return selected.value === "custom" ? $("custom-pipeline").selectedOptions[0].textContent : selected.closest("label").querySelector("strong").textContent;
+}
+function updatePipelineSummary() {
+  $("custom-scene").hidden = document.querySelector('input[name="pipeline"]:checked').value !== "custom";
+  $("submit-summary").textContent = `${scenarioName()} · ${state.selected.size ? `已选 ${state.selected.size} 个角色` : "不限制角色"}`;
+}
+function config() {
+  const options = {};
+  for (const field of document.querySelectorAll("[data-option]")) {
+    const key = field.dataset.option, value = field.value.trim();
+    if (field.type === "checkbox") { if (field.checked) options[key] = true; }
+    else if (value) options[key] = field.type === "number" ? field.valueAsNumber : field.hasAttribute("data-boolean") ? value === "true" : value;
+  }
+  return {...paths(), pipeline:pipeline(), characters:[...state.selected], jobs:$("workers").value ? $("workers").valueAsNumber : state.mobile ? 1 : 2, options};
+}
+
+function drawer(show) {
+  const desktop = window.matchMedia("(min-width:1051px)").matches;
+  if (desktop) {
+    $("drawer").hidden = false;
+    $("drawer-scrim").hidden = true;
+    document.querySelector("main").inert = document.querySelector(".topbar").inert = false;
+    document.body.classList.toggle("log-collapsed", !show);
+    $("open-drawer").setAttribute("aria-expanded", String(show));
+    return;
+  }
+  if (show && $("drawer").hidden) state.drawerTrigger = document.activeElement;
+  $("drawer").hidden = $("drawer-scrim").hidden = !show;
+  $("open-drawer").setAttribute("aria-expanded", String(show));
+  $("drawer").setAttribute("role", "dialog");
+  $("drawer").setAttribute("aria-modal", "true");
+  document.querySelector("main").inert = show;
+  document.querySelector(".topbar").inert = show;
+  document.body.classList.toggle("drawing", show);
+  if (show) $("close-drawer").focus(); else if (state.drawerTrigger instanceof HTMLElement) state.drawerTrigger.focus();
+}
+function endpoint(id, action = "") { return `/api/jobs/${encodeURIComponent(id)}${action ? `/${action}` : ""}`; }
+function statusLabel(job) { return labels[job.status] || job.status || "状态未知"; }
+function jobTitle(job) { return `${statusLabel(job)} · ${job.config?.pipeline || "任务"} · ${job.id} · ${date(job.created)}`; }
+function rememberJob(job) {
+  if (!job?.id) throw new Error("服务器未返回任务 ID。");
+  state.jobSeq++;
+  const id = String(job.id);
+  state.jobs = [job, ...state.jobs.filter(item => String(item.id) !== id)];
+  renderJobs(id);
+  selectJob(id, true);
+}
+function renderJobs(preferred = state.jobId) {
+  const opts = state.jobs.map(job => {
+    const opt = element("option", jobTitle(job)); opt.value = String(job.id); return opt;
+  });
+  if (!opts.length) { const opt = element("option", "暂无任务"); opt.value = ""; opts.push(opt); }
+  $("jobs").replaceChildren(...opts);
+  $("jobs").value = opts.some(opt => opt.value === preferred) ? preferred : opts[0].value;
+}
+async function refreshJobs() {
+  const seq = ++state.jobSeq;
+  const data = await api("/api/jobs");
+  if (seq !== state.jobSeq) return;
+  state.jobs = Array.isArray(data.jobs) ? data.jobs.filter(job => job?.id != null) : [];
+  renderJobs();
+  selectJob($("jobs").value);
+}
+function ensurePolling() {
+  if (state.jobs.some(job => active.has(job.status))) {
+    if (!state.timer) state.timer = setTimeout(() => {
+      state.timer = null;
+      refreshJobs().catch(() => ensurePolling());
+    }, 1700);
+  } else if (state.timer) { clearTimeout(state.timer); state.timer = null; }
+}
+function showJob(job) {
+  $("job-overview").hidden = !job;
+  if (!job) return;
+  $("job-status").textContent = statusLabel(job);
+  $("job-stage").textContent = job.stage ? `阶段：${readable(job.stage)}` : "";
+  const progress = job.progress;
+  const raw = typeof progress === "object" && progress ? (progress.percent ?? progress.value ?? (progress.total ? 100 * progress.current / progress.total : null)) : progress;
+  const value = Number(raw);
+  if (raw != null && raw !== "" && Number.isFinite(value)) $("job-progress").value = Math.max(0, Math.min(100, value));
+  else if (active.has(job.status)) $("job-progress").removeAttribute("value");
+  else $("job-progress").value = ["succeeded","success","complete","completed","done"].includes(job.status) ? 100 : 0;
+  $("job-summary").textContent = [job.project && `项目 ${readable(job.project)}`, job.created && `创建 ${date(job.created)}`, job.started && `开始 ${date(job.started)}`, job.ended && `结束 ${date(job.ended)}`, (typeof raw === "number" && Number.isFinite(raw)) && `进度 ${raw.toFixed(0)}%`].filter(Boolean).join(" · ");
+  $("job-error").hidden = !job.error;
+  $("job-error").textContent = job.error ? readable(job.error) : "";
+  $("cancel-job").hidden = !active.has(job.status);
+  $("cancel-job").disabled = ["cancelling", "canceling"].includes(job.status);
+  $("retry-job").hidden = active.has(job.status);
+  $("download-log").hidden = false;
+  $("download-log").href = endpoint(state.jobId, "log");
+  $("download-log").download = `aniimo-${state.jobId}.log`;
+}
+function selectJob(id, force = false) {
+  const changed = id !== state.jobId || force;
+  state.jobId = id;
+  showJob(state.jobs.find(job => String(job.id) === id));
+  if (changed) {
+    closeStream();
+    state.nextEvent = 0;
+    $("log").replaceChildren();
+    $("stream-status").textContent = id ? "正在连接日志…" : "选择一个任务";
+    if (id) streamLog(id);
+    if (state.results) loadResults();
+  }
+  ensurePolling();
+}
+function closeStream() {
+  if (state.stream) { state.stream.close(); state.stream = null; }
+  if (state.reconnect) { clearTimeout(state.reconnect); state.reconnect = null; }
+}
+function addLine(event) {
+  if (!event || typeof event !== "object") return;
+  const seq = Number(event.seq);
+  if (Number.isFinite(seq) && seq > 0) {
+    if (seq <= state.nextEvent) return;
+    state.nextEvent = seq;
+  }
+  const log = $("log"), row = element("div", null, "log-line");
+  const level = String(event.level || "info");
+  row.dataset.level = level.toLowerCase();
+  const metadata = [date(event.ts), event.stage, level.toUpperCase()].filter(Boolean).map(value => `[${value}]`).join(" ");
+  row.append(element("span", metadata, "log-meta"), document.createTextNode(` ${String(event.line ?? "")}`));
+  log.append(row);
+  while (log.childElementCount > 1600) log.firstElementChild.remove();
+  if ($("follow-log").checked) log.scrollTop = log.scrollHeight;
+}
+function streamLog(id, after = 0) {
+  const source = new EventSource(`${endpoint(id, "events")}?after=${after}`);
+  state.stream = source;
+  const current = () => state.stream === source && state.jobId === id;
+  source.onopen = () => { if (current()) $("stream-status").textContent = "实时连接 · 最近 1600 行"; };
+  source.onmessage = message => {
+    if (!current()) return;
+    try { addLine(JSON.parse(message.data)); } catch { addLine({line:message.data}); }
+  };
+  source.addEventListener("done", () => {
+    if (!current()) return;
+    closeStream();
+    $("stream-status").textContent = "日志已结束 · 最近 1600 行";
+    refreshJobs().catch(() => {});
+    if (state.results) loadResults();
+  });
+  source.onerror = () => {
+    if (!current()) return;
+    source.close(); state.stream = null;
+    $("stream-status").textContent = "日志连接中断 · 正在重试";
+    state.reconnect = setTimeout(() => { state.reconnect = null; if (state.jobId === id && !state.stream) streamLog(id, state.nextEvent); }, 1500);
+  };
+}
+function tab(results) {
+  state.results = results;
+  $("log-panel").hidden = results;
+  $("results-panel").hidden = !results;
+  $("show-log").setAttribute("aria-pressed", String(!results));
+  $("show-results").setAttribute("aria-pressed", String(results));
+  if (results) loadResults();
+  else if ($("follow-log").checked) $("log").scrollTop = $("log").scrollHeight;
+}
+async function loadResults() {
+  const seq = ++state.resultSeq, id = state.jobId;
+  $("result-chars").replaceChildren(); $("result-files").replaceChildren();
+  $("results-summary").textContent = id ? "正在读取输出…" : "选择任务查看输出。";
+  if (!id) return;
+  try {
+    const data = await api(endpoint(id, "results"));
+    if (seq !== state.resultSeq || id !== state.jobId) return;
+    const files = Array.isArray(data.files) ? data.files : [], characters = Array.isArray(data.characters) ? data.characters : [];
+    $("results-summary").textContent = files.length || characters.length ? `${files.length} 个文件 · ${characters.length} 个角色${data.truncated ? " · 列表已达展示上限" : ""}` : "暂无输出。运行中的任务稍后可能会生成文件。";
+    if (characters.length) {
+      const list = element("ul");
+      characters.forEach(character => list.append(element("li", `${character.id}：${Array.isArray(character.clips) ? `${character.clips.length} 个动画片段${character.clips.length ? `（${character.clips.map(item => item?.name ?? item?.id ?? readable(item)).join("、")}）` : ""}` : `动画 ${readable(character.clips)}`}`)));
+      $("result-chars").append(element("h3", "角色动画"), list);
+    }
+    for (const file of files) {
+      const row = element("li"), url = localURL(file.url), name = file.path || "未命名文件";
+      if (url) { const link = element("a", name); link.href = url; link.download = ""; row.append(link); }
+      else row.append(element("span", name));
+      row.append(element("span",filesize(file.size),"file-size"));
+      $("result-files").append(row);
+    }
+  } catch (error) { if (seq === state.resultSeq && id === state.jobId) $("results-summary").textContent = `无法读取输出：${error.message}`; }
+}
+
+pathFields.forEach(id => $(id).addEventListener(id === "asset-platform" ? "change" : "input", markPathsChanged));
+document.querySelectorAll("[data-browse]").forEach(button => button.addEventListener("click", () => openBrowser(button.dataset.browse)));
+$("browse-path-form").addEventListener("submit", event => { event.preventDefault(); browse($("browse-path").value.trim()); });
+$("browse-parent").addEventListener("click", () => { if (state.browser) browse(state.browser.parent); });
+$("browse-select").addEventListener("click", () => {
+  if (!state.browser?.current) return;
+  $(state.browser.target).value = state.browser.current;
+  markPathsChanged();
+  $("browse-dialog").close();
+});
+$("close-browser").addEventListener("click", () => $("browse-dialog").close());
+$("browse-dialog").addEventListener("close", () => { state.browser = null; });
+$("refresh-env").addEventListener("click", () => refreshEnv());
+$("check-paths").addEventListener("click", checkPaths);
+$("load-characters").addEventListener("click", loadCharacters);
+$("character-search").addEventListener("input", renderCharacters);
+$("select-characters").addEventListener("click", () => { visibleCharacters().forEach(character => state.selected.add(String(character.id))); renderCharacters(); });
+$("clear-characters").addEventListener("click", () => { state.selected.clear(); renderCharacters(); });
+document.querySelectorAll('[name="pipeline"], #custom-pipeline').forEach(input => input.addEventListener("change", updatePipelineSummary));
+$("workflow").addEventListener("submit", event => {
+  event.preventDefault();
+  if (!validPaths()) return;
+  withButton($("submit-job"), async () => {
+    const result = await api("/api/jobs", config());
+    rememberJob(result.job || result);
+    notice("任务已提交。");
+    tab(false); drawer(true);
+  });
+});
+$("workflow").addEventListener("invalid", event => { const details = event.target.closest("details"); if (details) details.open = true; }, true);
+$("open-drawer").addEventListener("click", () => { drawer(true); refreshJobs().catch(error => { $("stream-status").textContent = error.message; }); });
+$("close-drawer").addEventListener("click", () => drawer(false));
+$("drawer-scrim").addEventListener("click", () => drawer(false));
+document.addEventListener("keydown", event => {
+  if ($("drawer").hidden || $("browse-dialog").open) return;
+  if (event.key === "Escape") { event.preventDefault(); drawer(false); }
+  if (event.key === "Tab") {
+    const focusable = [...$("drawer").querySelectorAll("button:not(:disabled), select:not(:disabled), a[href], input:not(:disabled), [tabindex='0']")].filter(el => el.getClientRects().length);
+    if (event.shiftKey && document.activeElement === focusable[0]) { event.preventDefault(); focusable.at(-1)?.focus(); }
+    else if (!event.shiftKey && document.activeElement === focusable.at(-1)) { event.preventDefault(); focusable[0]?.focus(); }
+  }
+});
+$("jobs").addEventListener("change", () => selectJob($("jobs").value));
+$("refresh-jobs").addEventListener("click", () => withButton($("refresh-jobs"), async () => { await refreshJobs(); if (state.results) await loadResults(); }, error => { $("stream-status").textContent = error.message; }));
+$("cancel-job").addEventListener("click", () => withButton($("cancel-job"), async () => { const id = state.jobId; await api(endpoint(id, "cancel"), {}); await refreshJobs(); }, error => { $("job-error").textContent = error.message; $("job-error").hidden = false; }));
+$("retry-job").addEventListener("click", () => withButton($("retry-job"), async () => { const result = await api(endpoint(state.jobId, "retry"), {}); rememberJob(result.job || result); tab(false); }, error => { $("job-error").textContent = error.message; $("job-error").hidden = false; }));
+$("show-log").addEventListener("click", () => tab(false));
+$("show-results").addEventListener("click", () => tab(true));
+$("follow-log").addEventListener("change", () => { if ($("follow-log").checked) $("log").scrollTop = $("log").scrollHeight; });
+// Collapse cards without hiding their configured inputs from the form state.
+document.querySelectorAll(".node>header").forEach(header => {
+  const node = header.closest(".node");
+  const toggle = element("button", "−");
+  toggle.type = "button"; toggle.className = "node-toggle"; toggle.title = "折叠 / 展开节点";
+  toggle.setAttribute("aria-label", "折叠或展开节点"); toggle.setAttribute("aria-expanded", "true");
+  header.append(toggle);
+  toggle.addEventListener("click", event => {
+    event.stopPropagation();
+    const collapsed = node.classList.toggle("collapsed");
+    toggle.textContent = collapsed ? "+" : "−"; toggle.setAttribute("aria-expanded", String(!collapsed));
+  });
+  // Desktop: drag a node by its colored header. Double-click resets its position.
+  let drag = null;
+  header.addEventListener("dblclick", event => {
+    if (event.target.closest("button")) return;
+    node.style.transform = ""; node.style.zIndex = "";
+  });
+  header.addEventListener("pointerdown", event => {
+    if (window.matchMedia("(max-width:1050px)").matches || event.button !== 0 || event.target.closest("button")) return;
+    drag = {x:event.clientX, y:event.clientY, dx:0, dy:0};
+    header.setPointerCapture(event.pointerId);
+  });
+  header.addEventListener("pointermove", event => {
+    if (!drag) return;
+    drag.dx += event.clientX - drag.x; drag.dy += event.clientY - drag.y; drag.x = event.clientX; drag.y = event.clientY;
+    if (Math.abs(drag.dx) + Math.abs(drag.dy) < 6) return;
+    node.classList.add("dragging"); node.style.transform = `translate(${drag.dx}px, ${drag.dy}px)`;
+  });
+  const endDrag = () => { drag = null; node.classList.remove("dragging"); };
+  header.addEventListener("pointerup", endDrag); header.addEventListener("pointercancel", endDrag);
+});
+
+// Drag the sidebar edge, or use keyboard arrows. Width is kept in this browser.
+const logWidth = {min:300, max:640};
+function setLogWidth(value) {
+  const width = Math.round(Math.max(logWidth.min, Math.min(logWidth.max, Math.min(value, window.innerWidth * .56))));
+  document.documentElement.style.setProperty("--log-w", `${width}px`);
+  $("log-resizer").setAttribute("aria-valuenow", String(width));
+  try { localStorage.setItem("aniimo-log-width", String(width)); } catch (_) {}
+}
+try {
+  const saved = Number(localStorage.getItem("aniimo-log-width"));
+  if (saved >= logWidth.min && saved <= logWidth.max) setLogWidth(saved);
+} catch (_) {}
+$("log-resizer").addEventListener("pointerdown", event => {
+  event.preventDefault(); $("log-resizer").setPointerCapture(event.pointerId);
+  const move = e => setLogWidth(window.innerWidth - e.clientX);
+  const up = () => { $("log-resizer").removeEventListener("pointermove", move); $("log-resizer").removeEventListener("pointerup", up); };
+  $("log-resizer").addEventListener("pointermove", move); $("log-resizer").addEventListener("pointerup", up);
+});
+$("log-resizer").addEventListener("keydown", event => {
+  if (!["ArrowLeft", "ArrowRight", "Home"].includes(event.key)) return;
+  event.preventDefault();
+  const width = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--log-w")) || 390;
+  setLogWidth(event.key === "Home" ? 390 : width + (event.key === "ArrowLeft" ? 16 : -16));
+});
+let wasDesktop = window.matchMedia("(min-width:1051px)").matches;
+window.addEventListener("resize", () => {
+  const desktop = window.matchMedia("(min-width:1051px)").matches;
+  if (desktop) { if (!document.body.classList.contains("log-collapsed")) drawer(true); }
+  else if (wasDesktop) drawer(false);
+  wasDesktop = desktop;
+});
+
+updatePipelineSummary();
+drawer(window.matchMedia("(min-width:1051px)").matches);
+refreshEnv(true);
+refreshJobs().catch(() => {});

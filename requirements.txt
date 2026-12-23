@@ -1,0 +1,4 @@
+# Python 3.11+; UnityPy is pinned to the API used by the extraction pipeline.
+UnityPy==1.25.4
+numpy>=1.26,<3
+Pillow>=10,<14

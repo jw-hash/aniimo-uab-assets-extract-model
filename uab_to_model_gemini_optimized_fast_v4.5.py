@@ -34,6 +34,10 @@ from collections import Counter, OrderedDict, defaultdict
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
 
+if getattr(sys.flags, "safe_path", sys.flags.isolated):
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from aniimo.legacy import output_file, output_path, safe_component, separate_output, write_scan_cache
+
 import numpy as np
 
 try:
@@ -255,12 +259,12 @@ def decode_clip(tree, times=None, fps=30.0):
 def sniff(path):
     try:
         with open(path, "rb") as f:
-            return any(f.read(12).startswith(m) for m in MAGICS)
+            return f.read(12).startswith(MAGICS)
     except OSError:
         return False
 
 
-def list_bundles(inputs):
+def list_bundles(inputs, use_sniff=True):
     out = []
     for inp in inputs:
         p = Path(inp)
@@ -270,7 +274,7 @@ def list_bundles(inputs):
             for dp, _, fns in os.walk(p):
                 for fn in fns:
                     full = os.path.join(dp, fn)
-                    if fn.lower().endswith((".uab", ".ab", ".bundle", ".assetbundle", ".unity3d")) or sniff(full):
+                    if fn.lower().endswith((".uab", ".ab", ".bundle", ".assetbundle", ".unity3d", ".u3d")) or (use_sniff and sniff(full)):
                         out.append(full)
     return sorted(set(out))
 
@@ -516,7 +520,7 @@ def write_glb(path, doc, gl):
 # =========================================================================== #
 
 def safe_name(s):
-    return re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", str(s)).strip() or "_"
+    return safe_component(s)
 
 
 # =========================================================================== #
@@ -1143,6 +1147,7 @@ for item in jobs:
     err = ""
     try:
         bpy.ops.wm.read_factory_settings(use_empty=True)
+        bpy.context.preferences.filepaths.save_version = 0
         try:
             bpy.ops.import_scene.gltf(filepath=src_glb, bone_heuristic='TEMPERANCE')
         except TypeError:
@@ -1171,7 +1176,7 @@ for item in jobs:
                 bake_anim_use_nla_strips=False,
                 bake_anim_simplify_factor=0.0,
                 add_leaf_bones=False,
-                path_mode="COPY",
+                path_mode="COPY" if pack_tex else "AUTO",
                 embed_textures=pack_tex,
             )
             print(f"JOB_LOG|{job_idx}|[Blender] FBX_EXPORT_OK {fbx_path}")
@@ -1186,7 +1191,7 @@ for item in jobs:
 
 def find_blender(user_path):
     for c in ([user_path] if user_path else []) + [shutil.which("blender")]:
-        if c and os.path.exists(c):
+        if c and os.path.isfile(c) and (os.name != "nt" or Path(c).suffix.lower() == ".exe"):
             return c
     return None
 
@@ -1204,8 +1209,8 @@ def run_blender_batch(outs, blender, log, fps=30.0, want_blend=False, want_fbx=F
         manifest_items.append({
             "idx": idx,
             "glb": str(glb),
-            "blend": str(glb.with_suffix(".blend")) if want_blend else "",
-            "fbx": str(glb.with_suffix(".fbx")) if want_fbx else "",
+            "blend": str(output_file(glb.parent, glb.with_suffix(".blend").name)) if want_blend else "",
+            "fbx": str(output_file(glb.parent, glb.with_suffix(".fbx").name)) if want_fbx else "",
             "fps": fps,
             "pack_textures": bool(pack_textures),
             "compress_blend": bool(compress_blend),
@@ -1428,7 +1433,7 @@ def resolve_parts_materials(args, parts, mat_ctx, plat, out_dir, pool, log, char
             elif need_tex:
                 used_fallback_tag = "按角色编号兜底"
 
-    tex_dir = Path(out_dir) / "textures"
+    tex_dir = output_path(out_dir, "textures")
     tex_files = {}
     tex_pool_rels = []
     image_stats = {}
@@ -1446,7 +1451,7 @@ def resolve_parts_materials(args, parts, mat_ctx, plat, out_dir, pool, log, char
                 fn = f"{base_tn}_{abs(trec['pid'])}"
             used_tnames.add(fn)
             rel = f"textures/{fn}.png"
-            dst_p = str(Path(out_dir) / rel)
+            dst_p = str(output_file(out_dir, rel, allow_hardlink=True))
             cached = tex_cache.get(tkey)
             if cached and os.path.isfile(cached["path"]):
                 try:
@@ -1466,6 +1471,11 @@ def resolve_parts_materials(args, parts, mat_ctx, plat, out_dir, pool, log, char
                     continue
                 except Exception:
                     pass
+            # A prior run may have linked this filename to another variant. Replace
+            # the directory entry rather than writing through the old hardlink.
+            dst = Path(dst_p)
+            if dst.exists() and dst.stat().st_nlink > 1:
+                dst.unlink()
             tex_jobs.append((tkey, trec, dst_p, rel))
 
         ok_cnt = reused_cnt
@@ -1519,7 +1529,7 @@ def resolve_parts_materials(args, parts, mat_ctx, plat, out_dir, pool, log, char
             })
 
     Path(out_dir).mkdir(parents=True, exist_ok=True)
-    with open(Path(out_dir) / "materials.json", "w", encoding="utf-8") as _mf:
+    with open(output_file(out_dir, "materials.json"), "w", encoding="utf-8") as _mf:
         json.dump({"character": char, "materials": mat_manifest, "texture_pool": tex_pool_rels, "image_stats": image_stats},
                   _mf, ensure_ascii=False, indent=1)
     return part_mat_names
@@ -2077,7 +2087,7 @@ def build_variant(args, char, vh, skel_parts, sel_recs, probes, clips, app, deco
 
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    glb = out_dir / f"{tag}.glb"
+    glb = output_file(out_dir, f"{tag}.glb")
     write_glb(glb, doc, gl)
     log(f"[6/6] 已写出 {glb}  ({glb.stat().st_size / 1e6:.2f} MB) | 骨骼 {n} | 部件 {len(parts)} | 动画 {len(anims)}")
 
@@ -2087,11 +2097,11 @@ def build_variant(args, char, vh, skel_parts, sel_recs, probes, clips, app, deco
            "verified": bool(parent[i] >= 0 and i not in guessed), "guessed": i in guessed,
            "confidence": round(float(conf[i]), 3),
            "world_pos_unity": [round(float(x), 5) for x in W[i][:3, 3]]} for i in range(n)]
-    with open(out_dir / "skeleton.json", "w", encoding="utf-8") as _skf:
+    with open(output_file(out_dir, "skeleton.json"), "w", encoding="utf-8") as _skf:
         json.dump(sk, _skf, ensure_ascii=False, indent=1)
-    with open(out_dir / "names_template.json", "w", encoding="utf-8") as _nmf:
+    with open(output_file(out_dir, "names_template.json"), "w", encoding="utf-8") as _nmf:
         json.dump({str(h): path_of.get(h, "") for h in H}, _nmf, ensure_ascii=False, indent=1)
-    with open(out_dir / "variant.json", "w", encoding="utf-8") as _vf:
+    with open(output_file(out_dir, "variant.json"), "w", encoding="utf-8") as _vf:
         json.dump({"character": char, "variant_hash": vh, "lod": args.lod,
                    "parts": {P["name"]: P["mesh_name"] for P in parts}, "bones": n,
                    "hierarchy": {"source": "tos" if use_tos else "inferred", "verified": verified, "guessed": len(guessed),
@@ -2210,7 +2220,7 @@ def run_char(args, char, meshes, clips, tos, plat, mat_ctx, pool, log):
             log(f"      [!] 该变体在 LOD{args.lod} 下没有可用部件，跳过")
             continue
         log(f"[1/6] 部件(LOD{args.lod}): " + ", ".join(f"{p}[{r['hash']}]" for p, r in sorted(sel.items())))
-        out_dir = Path(args.output) / f"{safe_name(char)}_{v}"
+        out_dir = output_path(args.output, f"{safe_name(char)}_{v}")
         r_ = build_variant(args, char, v, skel_parts, sel, probes, clips, plan[v], decoded, tos, plat, mat_ctx, pool, out_dir, log)
         if r_:
             outs.append(r_)
@@ -2226,7 +2236,7 @@ def run(args, log):
     pool = ProcessPoolExecutor(max_workers=jobs) if jobs > 1 else None
     outs = []
     try:
-        files = list_bundles(args.inputs)
+        files = list_bundles(args.inputs, use_sniff=not args.no_sniff)
         log(f"[*] 脚本版本: {SCRIPT_VERSION} [标准高速版] | 压缩缓存v4 + 贴图硬链接去重 + Blender常驻批处理")
         log(f"[*] 发现 {len(files)} 个 bundle | 并行进程 {jobs}")
 
@@ -2240,28 +2250,23 @@ def run(args, log):
                                          ([args.anim_from] if args.anim_from else [])))
 
         # ---- 本地压缩索引缓存 (.uab_scan_cache.zlib, version=4；兼容回读旧 json) ----
-        cache_base = Path(args.inputs[0]) if len(args.inputs) == 1 and os.path.isdir(args.inputs[0]) else Path(args.output)
-        zcache_file = cache_base / ".uab_scan_cache.zlib"
-        fallback_zcache = Path(args.output) / ".uab_scan_cache.zlib"
-        legacy_cache = cache_base / ".uab_scan_cache.json"
+        zcache_file = None if args.no_cache else output_file(args.output, ".uab_scan_cache.zlib")
+        legacy_cache = None if args.no_cache else output_file(args.output, ".uab_scan_cache.json")
         cached_files = {}
-        if not getattr(args, "no_cache", False):
-            for cf in (zcache_file, fallback_zcache):
-                if cf.is_file():
-                    try:
-                        cobj = json.loads(zlib.decompress(cf.read_bytes()).decode("utf-8"))
-                        if cobj.get("version") == 4 and isinstance(cobj.get("files"), dict):
-                            cached_files.update(cobj["files"])
-                            break
-                    except Exception:
-                        pass
-            if not cached_files and legacy_cache.is_file():
-                try:
-                    cobj = json.loads(legacy_cache.read_text(encoding="utf-8"))
-                    if cobj.get("version") in (3, 4) and isinstance(cobj.get("files"), dict):
-                        cached_files.update(cobj["files"])
-                except Exception:
-                    pass
+        if zcache_file is not None and zcache_file.is_file():
+            try:
+                cobj = json.loads(zlib.decompress(zcache_file.read_bytes()).decode("utf-8"))
+                if cobj.get("version") == 4 and isinstance(cobj.get("files"), dict):
+                    cached_files.update(cobj["files"])
+            except Exception:
+                pass
+        if not cached_files and legacy_cache is not None and legacy_cache.is_file():
+            try:
+                cobj = json.loads(legacy_cache.read_text(encoding="utf-8"))
+                if cobj.get("version") in (3, 4) and isinstance(cobj.get("files"), dict):
+                    cached_files.update(cobj["files"])
+            except Exception:
+                pass
 
         scans = [None] * len(files)
         uncached_idx = []
@@ -2288,18 +2293,15 @@ def run(args, log):
                 sig = file_stats.get(ap)
                 if not sc.get("error") and sig is not None:
                     cached_files[ap] = {"size": sig[0], "mtime_ns": sig[1], "data": sc}
-            if not getattr(args, "no_cache", False):
+            if zcache_file is not None:
                 zpayload = zlib.compress(
                     json.dumps({"version": 4, "files": cached_files}, separators=(",", ":"), ensure_ascii=False).encode("utf-8"),
                     level=1,
                 )
-                for cf in (zcache_file, fallback_zcache):
-                    try:
-                        cf.parent.mkdir(parents=True, exist_ok=True)
-                        cf.write_bytes(zpayload)
-                        break
-                    except Exception:
-                        continue
+                try:
+                    write_scan_cache(zcache_file, zpayload)
+                except OSError as exc:
+                    log(f"[!] 无法写入扫描索引缓存: {exc}")
         if not getattr(args, "no_cache", False) and len(files) > 0:
             log(f"    索引缓存命中 {len(files) - len(uncached_idx)}/{len(files)} 个 bundle")
 
@@ -2545,7 +2547,15 @@ def main():
     ap.add_argument("--fbx", action="store_true", help="同时转出 FBX（需要 Blender）")
     ap.add_argument("--blender", help="Blender 可执行文件路径（默认从 PATH 查找）")
     ap.add_argument("--no-verify", action="store_true", help="转出 FBX 后不回读校验")
+    ap.add_argument("--no-sniff", action="store_true", help="目录扫描时只按扩展名识别，不读文件头")
     args = ap.parse_args()
+    if args.list_characters or args.list_variants:
+        args.no_cache = True
+    else:
+        try:
+            args.output = str(separate_output(args.inputs, args.output))
+        except (OSError, ValueError) as exc:
+            ap.error(str(exc))
     return run(args, lambda s: print(s, flush=True))
 
 

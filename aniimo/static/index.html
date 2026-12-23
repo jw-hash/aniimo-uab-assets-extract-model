@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="aniimo-token" content="__TOKEN__">
+  <meta name="color-scheme" content="dark">
+  <title>Aniimo · 资源工作台</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="brand-icon" aria-hidden="true">◈</span><div><strong>Aniimo</strong><span>资源工作台</span></div></div>
+    <div class="top-actions"><span class="connection" id="connection" role="status">连接中…</span><button id="open-drawer" type="button" aria-controls="drawer" aria-expanded="true">☷ <span>任务与日志</span></button></div>
+  </header>
+  <main class="canvas">
+    <div class="intro"><div><p class="eyebrow">本地工作流 / LOCAL WORKFLOW</p><h1>资源处理工作流</h1><p>配置目录、选择场景并提交任务，在日志面板查看处理过程和结果。</p></div><span class="canvas-label">工作区 <b>01</b></span></div>
+    <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+    <form id="workflow">
+      <div class="graph">
+        <section class="node teal" aria-labelledby="paths-heading">
+          <header><span class="node-index">01</span><h2 id="paths-heading">输入与输出</h2><span class="port" aria-hidden="true"></span></header>
+          <div class="node-body">
+            <label for="input-dir">游戏资源目录</label><div class="input-row"><input id="input-dir" placeholder="输入服务器可访问的资源目录" required spellcheck="false" autocomplete="off"><button type="button" data-browse="input-dir">浏览</button></div>
+            <label for="output-dir">输出目录</label><div class="input-row"><input id="output-dir" placeholder="输入服务器可写的输出目录" required spellcheck="false" autocomplete="off"><button type="button" data-browse="output-dir">浏览</button></div>
+            <label for="asset-platform">资源平台</label><select id="asset-platform"><option value="auto">自动</option><option value="windows">Windows</option><option value="android">Android</option></select>
+            <p id="mobile-hint" class="hint">目录浏览只显示服务端允许访问的目录，不会上传浏览器所在设备上的文件。</p>
+            <div class="inline-actions"><button id="check-paths" type="button">检查目录</button><span id="check-result" role="status"></span></div>
+            <ul id="check-warnings" class="warnings" hidden></ul>
+          </div>
+        </section>
+        <section class="node purple" aria-labelledby="env-heading">
+          <header><span class="node-index">02</span><h2 id="env-heading">运行环境</h2><span class="port" aria-hidden="true"></span></header>
+          <div class="node-body">
+            <dl id="env-data" class="env-grid"><dt>状态</dt><dd>正在检查…</dd></dl>
+            <details id="roots-details" hidden><summary>服务端可访问根目录</summary><ul id="roots"></ul></details>
+            <button id="refresh-env" type="button">重新检测</button>
+          </div>
+        </section>
+        <section class="node blue" aria-labelledby="scene-heading">
+          <header><span class="node-index">03</span><h2 id="scene-heading">处理场景</h2><span class="port" aria-hidden="true"></span></header>
+          <div class="node-body">
+            <fieldset class="scenarios"><legend class="sr-only">选择处理场景</legend>
+              <label><input type="radio" name="pipeline" value="all" checked><span><strong>完整导出</strong><small>运行完整处理流程</small></span></label>
+              <label><input type="radio" name="pipeline" value="scan"><span><strong>扫描资源</strong><small>检查输入与资源分布</small></span></label>
+              <label><input type="radio" name="pipeline" value="export"><span><strong>模型导出</strong><small>导出模型资源</small></span></label>
+              <label><input type="radio" name="pipeline" value="actions"><span><strong>动作处理</strong><small>处理角色动画</small></span></label>
+              <label><input type="radio" name="pipeline" value="assets"><span><strong>通用资源</strong><small>按类型或关键词筛选</small></span></label>
+              <label><input type="radio" name="pipeline" value="custom"><span><strong>更多流程</strong><small>指定单独阶段或版本</small></span></label>
+            </fieldset>
+            <div id="custom-scene" hidden><label for="custom-pipeline">具体流程</label><select id="custom-pipeline"><option value="platform">平台资源</option><option value="build">构建</option><option value="verify">验证</option><option value="catalog">生成目录</option><option value="v4">V4</option><option value="v44">V4.4</option><option value="v45">V4.5</option></select></div>
+          </div>
+        </section>
+        <section class="node green" aria-labelledby="chars-heading">
+          <header><span class="node-index">04</span><h2 id="chars-heading">角色选择</h2><span class="port" aria-hidden="true"></span></header>
+          <div class="node-body">
+            <p class="hint">先读取索引，再选择需要处理的角色；留空表示不限制角色。</p>
+            <div class="input-row"><input id="character-search" type="search" placeholder="按名称或 ID 搜索" aria-label="搜索角色"><button id="load-characters" type="button">读取角色</button></div>
+            <div class="inline-actions char-actions"><button id="select-characters" type="button" disabled>选择可见</button><button id="clear-characters" type="button" disabled>清除选择</button><span id="character-count" role="status">未读取</span></div>
+            <div id="characters" class="characters"><p class="empty">尚无角色可显示</p></div>
+          </div>
+        </section>
+        <section class="node orange wide" aria-labelledby="options-heading">
+          <header><span class="node-index">05</span><h2 id="options-heading">执行参数</h2><span class="port" aria-hidden="true"></span></header>
+          <div class="node-body">
+            <div class="option-grid"><div><label for="workers">并行任务数</label><input id="workers" type="number" min="1" max="16" step="1" placeholder="2（默认）"></div><div><label for="clips">动画片段</label><input id="clips" data-option="clips" placeholder="正则表达式，例如 Idle|Run"></div><div><label for="fps">动画帧率</label><input id="fps" data-option="fps" type="number" min="1" max="240" step="1" placeholder="使用默认值"></div></div>
+            <details><summary>高级选项</summary>
+              <div class="option-grid advanced">
+                <div><label for="asset-mode">资源模式</label><select id="asset-mode" data-option="asset_mode"><option value="">使用默认值</option><option value="export">导出</option><option value="list">列出</option><option value="find">查找</option></select></div>
+                <div><label for="types">资源类型</label><input id="types" data-option="types" placeholder="多个类型用逗号分隔"></div>
+                <div><label for="keyword">资源关键词</label><input id="keyword" data-option="keyword" placeholder="按资源名筛选"></div>
+                <div><label for="lod">LOD 级别</label><input id="lod" data-option="lod" type="number" min="0" max="99" step="1" placeholder="使用默认值"></div>
+                <div><label for="variant">变体</label><input id="variant" data-option="variant" placeholder="使用默认值"></div>
+                <div><label for="parts">部件</label><input id="parts" data-option="parts" placeholder="多个部件用逗号分隔"></div>
+                <div><label for="anim-from">动画来源</label><input id="anim-from" data-option="anim_from" placeholder="使用默认值"></div>
+                <div><label for="root-motion">根运动</label><select id="root-motion" data-option="root_motion"><option value="">使用默认值</option><option value="keep">保留</option><option value="xz">清除平面位移</option><option value="all">全部清除（仅 V4 系列）</option></select></div>
+                <div><label for="sample">动画采样</label><select id="sample" data-option="sample" data-boolean><option value="">使用默认值</option><option value="true">开启</option><option value="false">关闭</option></select></div>
+                <div><label for="sniff">自动识别资源</label><select id="sniff" data-option="sniff" data-boolean><option value="">使用默认值</option><option value="true">开启</option><option value="false">关闭</option></select></div>
+                <div><label for="verify">验证输出</label><select id="verify" data-option="verify" data-boolean><option value="">使用默认值</option><option value="true">开启</option><option value="false">关闭</option></select></div>
+                <div><label for="fur-layers">毛发层数</label><input id="fur-layers" data-option="fur_layers" type="number" min="1" max="128" step="1" placeholder="使用默认值"></div>
+                <div><label for="fur-viewport-layers">视口毛发层数</label><input id="fur-viewport-layers" data-option="fur_viewport_layers" type="number" min="1" max="128" step="1" placeholder="使用默认值"></div>
+                <div><label for="fur-length">毛长系数</label><input id="fur-length" data-option="fur_length" type="number" min="0" max="1" step="any" placeholder="v4.4 默认"></div>
+                <div><label for="fur-density">毛密度</label><input id="fur-density" data-option="fur_density" type="number" min="1" max="256" step="any" placeholder="v4.4 默认"></div>
+                <div><label for="fur-cutoff">毛发裁切阈值</label><input id="fur-cutoff" data-option="fur_cutoff" type="number" min="0" max="1" step="any" placeholder="v4.4 默认"></div>
+                <div><label for="fur-mask-channel">毛发掩码通道</label><select id="fur-mask-channel" data-option="fur_mask_channel"><option value="">使用默认值</option><option value="auto">自动</option><option value="r">R</option><option value="g">G</option><option value="b">B</option><option value="a">A</option><option value="none">无</option></select></div>
+                <div><label for="fur-parts">毛发部件</label><input id="fur-parts" data-option="fur_parts" placeholder="部件名，逗号分隔"></div>
+                <div><label for="fur-materials">毛发材质</label><input id="fur-materials" data-option="fur_materials" placeholder="材质名，逗号分隔"></div>
+              </div>
+              <div class="toggles">
+                <label><input type="checkbox" data-option="skip_existing">跳过已有文件</label><label><input type="checkbox" data-option="fbx">输出 FBX</label><label><input type="checkbox" data-option="no_anim">不导出动画</label><label><input type="checkbox" data-option="render">渲染预览</label><label><input type="checkbox" data-option="blend">输出 Blend</label><label><input type="checkbox" data-option="pack_textures">打包贴图</label><label><input type="checkbox" data-option="shell_fur">生成壳层毛发</label><label><input type="checkbox" data-option="fbx_bake_fur">FBX 烘焙毛发</label><label><input type="checkbox" data-option="fast_png">快速 PNG</label><label><input type="checkbox" data-option="compress_blend">压缩 Blend</label><label><input type="checkbox" data-option="no_textures">不导出贴图</label><label><input type="checkbox" data-option="all_char_textures">导出全部角色贴图</label><label><input type="checkbox" data-option="no_tos">不使用 TOS</label><label><input type="checkbox" data-option="no_guess">禁用骨轴猜测</label>
+              </div>
+            </details>
+            <div class="submit-row"><div><strong id="submit-summary">完整导出</strong><p class="hint">运行后可在侧栏取消任务或检查输出。</p></div><button id="submit-job" class="primary" type="submit">▶ 提交任务</button></div>
+          </div>
+        </section>
+      </div>
+    </form>
+  </main>
+  <div id="drawer-scrim" class="scrim" hidden></div>
+  <aside id="drawer" class="drawer" aria-labelledby="drawer-title">
+    <div id="log-resizer" class="log-resizer" role="separator" aria-orientation="vertical" aria-label="拖动调整日志窗宽度" tabindex="0" title="拖动调整宽度；方向键微调"></div>
+    <header class="drawer-head"><div><p class="eyebrow">执行监控</p><h2 id="drawer-title">任务与日志</h2></div><button id="close-drawer" type="button" aria-label="关闭任务面板">✕</button></header>
+    <div class="job-toolbar"><label for="jobs">任务</label><div class="input-row"><select id="jobs"><option value="">暂无任务</option></select><button id="refresh-jobs" type="button">刷新</button></div></div>
+    <div id="job-overview" class="job-overview" hidden><div><strong id="job-status"></strong><span id="job-stage"></span></div><progress id="job-progress" max="100" aria-label="任务进度"></progress><p id="job-summary" class="hint"></p><p id="job-error" class="error" hidden></p><div class="inline-actions"><button id="cancel-job" type="button" hidden>取消任务</button><button id="retry-job" type="button" hidden>重试任务</button><a id="download-log" hidden>下载完整日志</a></div></div>
+    <nav class="tabs" aria-label="任务详情"><button id="show-log" type="button" aria-pressed="true">实时日志</button><button id="show-results" type="button" aria-pressed="false">输出结果</button></nav>
+    <section id="log-panel" class="log-panel" aria-label="实时日志"><div class="log-toolbar"><span id="stream-status" role="status">选择一个任务</span><label><input id="follow-log" type="checkbox" checked> 自动滚动</label></div><div id="log" class="log" tabindex="0" aria-label="日志内容"></div></section>
+    <section id="results-panel" class="results" aria-label="输出结果" hidden><p id="results-summary" role="status">选择任务查看输出。</p><div id="result-chars"></div><ul id="result-files"></ul></section>
+  </aside>
+  <dialog id="browse-dialog" aria-labelledby="browse-title">
+    <header><h2 id="browse-title">选择服务端目录</h2><button id="close-browser" type="button" aria-label="关闭目录浏览器">✕</button></header>
+    <form id="browse-path-form" class="input-row"><input id="browse-path" aria-label="目录路径" spellcheck="false"><button type="submit">打开</button></form>
+    <p id="browse-status" class="hint" role="status"></p><div id="browse-dirs" aria-label="子目录"></div>
+    <footer><button id="browse-parent" type="button" disabled>↑ 上一级</button><button id="browse-select" class="primary" type="button" disabled>使用当前目录</button></footer>
+  </dialog>
+</body>
+</html>
