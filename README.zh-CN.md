@@ -11,13 +11,14 @@
 > [!IMPORTANT]
 > 只处理你有权访问和使用的资源副本；仓库不包含游戏资源、模型、贴图、缓存或密钥。程序不绕过权限、不修改游戏目录、不提供公网服务。Android 客户端和桌面端的支持程度见[验证与限制](#验证与限制)。
 
-![桌面端：节点画布、任务与右侧实时日志](docs/screenshots/desktop.png)
+![桌面端：节点画布、任务与右侧实时日志](docs/screenshots/desktop-zh-CN.png)
 
-<p align="center"><img src="docs/screenshots/mobile.png" width="31%" alt="移动端：纵向节点"> <img src="docs/screenshots/mobile-log.png" width="31%" alt="移动端：日志抽屉"></p>
+<p align="center"><img src="docs/screenshots/mobile-zh-CN.png" width="31%" alt="移动端：纵向节点"> <img src="docs/screenshots/mobile-log-zh-CN.png" width="31%" alt="移动端：日志抽屉"></p>
 
 ## 功能
 
 - **ComfyUI 风格工作区**：暗色点阵背景、彩色端口和依赖线的节点卡片；桌面可折叠、拖动节点，双击标题复位。窄屏自动变为纵向步骤卡，不要求横向拖动。
+- **完整英文与简体中文界面**：工作台默认显示英文。点击顶栏 **中文** 即切换为完整中文界面，也可直接访问 `/?lang=zh-CN`；用 **English** 或 `/?lang=en` 切回。选择保存在浏览器中。控件、占位文本、无障碍标签、校验、任务状态、日志工具、搜索和结果均已本地化；新版 WebUI 服务、调度器与 v5 管线输出英文消息。
 - **独立输入/输出**：分别填写路径、浏览服务端本机目录、检查权限与空间；“自动识别资源”支持 `.uab`、`.bundle` 和带 UnityFS/UnityWeb/UnityRaw 头的文件。
 - **右侧实时日志**：桌面常驻右侧，可拖动左边缘或方向键调宽，支持折叠。手机通过底部“任务与日志”打开全屏滑出层。日志包含时间、阶段、级别、耗时、真实工具输出和错误，支持暂停滚动、下载完整日志。
 - **人物与预设**：读取图鉴或扫描索引、搜索和批量选择编号、选择平台和流程，调整并发、LOD、变体、部件、正则动画筛选、根运动和毛发高级参数。

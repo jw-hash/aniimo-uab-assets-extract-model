@@ -25,3 +25,4 @@ jobs:
         with:
           node-version: '22'
       - run: node --check aniimo/static/app.js
+      - run: node --check aniimo/static/i18n.js

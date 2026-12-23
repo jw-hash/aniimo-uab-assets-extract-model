@@ -2,9 +2,11 @@
 
 const $ = id => document.getElementById(id);
 const token = document.querySelector('meta[name="aniimo-token"]').content;
+const {t, language} = window.ANI_I18N;
+const locale = language === "zh-CN" ? "zh-CN" : "en-US";
 const pathFields = ["input-dir", "output-dir", "asset-platform"];
 const active = new Set(["queued", "pending", "running", "cancelling", "canceling"]);
-const labels = {queued:"排队中",pending:"等待执行",running:"运行中",cancelling:"正在取消",canceling:"正在取消",cancelled:"已取消",canceled:"已取消",succeeded:"成功",success:"成功",complete:"已完成",completed:"已完成",done:"已完成",failed:"失败",error:"失败",interrupted:"已中断"};
+const labels = {queued:"Queued",pending:"Pending",running:"Running",cancelling:"Cancelling",canceling:"Cancelling",cancelled:"Cancelled",canceled:"Cancelled",succeeded:"Succeeded",success:"Succeeded",complete:"Completed",completed:"Completed",done:"Completed",failed:"Failed",error:"Failed",interrupted:"Interrupted"};
 const state = { characters:null, selected:new Set(), jobs:[], jobId:"", stream:null, nextEvent:0, results:false, browser:null, browseSeq:0, jobSeq:0, resultSeq:0, pathSeq:0, charSeq:0, timer:null, reconnect:null, drawerTrigger:null, mobile:false };
 
 function element(tag, text, className) {
@@ -18,9 +20,9 @@ function notice(message, failure = false) {
 }
 function readable(value) {
   if (value == null || value === "") return "—";
-  if (typeof value === "boolean") return value ? "可用" : "不可用";
+  if (typeof value === "boolean") return t(value ? "Available" : "Unavailable");
   if (Array.isArray(value)) return value.map(readable).join("\n") || "—";
-  if (typeof value === "object") return Object.entries(value).map(([key, val]) => `${key}：${readable(val)}`).join("\n") || "—";
+  if (typeof value === "object") return Object.entries(value).map(([key, val]) => `${key}${language === "zh-CN" ? "：" : ": "}${readable(val)}`).join("\n") || "—";
   return String(value);
 }
 function filesize(bytes) {
@@ -29,12 +31,12 @@ function filesize(bytes) {
   const units = ["B", "KiB", "MiB", "GiB", "TiB"];
   let unit = 0;
   while (n >= 1024 && unit < units.length - 1) { n /= 1024; unit++; }
-  return `${n.toLocaleString("zh-CN", {maximumFractionDigits:1})} ${units[unit]}`;
+  return `${n.toLocaleString(locale, {maximumFractionDigits:1})} ${units[unit]}`;
 }
 function date(value) {
   if (value == null || value === "") return "";
   const dt = new Date(typeof value === "number" && Math.abs(value) < 1e12 ? value * 1000 : value);
-  return Number.isNaN(dt.valueOf()) ? String(value) : dt.toLocaleString("zh-CN", {hour12:false});
+  return Number.isNaN(dt.valueOf()) ? String(value) : dt.toLocaleString(locale, {hour12:false});
 }
 function localURL(value) {
   if (!value || typeof value !== "string") return "";
@@ -46,7 +48,7 @@ async function api(path, payload) {
   const response = await fetch(path, {...options, cache:"no-store"});
   let data;
   try { data = await response.json(); }
-  catch { throw new Error(`服务器未返回有效数据（HTTP ${response.status}）`); }
+  catch { throw new Error(t("The server did not return valid data (HTTP {status}).", {status:response.status})); }
   if (!response.ok) throw new Error(readable(data?.error ?? data?.message ?? data?.detail ?? `HTTP ${response.status}`));
   return data;
 }
@@ -57,29 +59,29 @@ async function withButton(button, fn, failed = error => notice(error.message, tr
   finally { button.disabled = false; }
 }
 function paths() { return {input_dir:$("input-dir").value.trim(), output_dir:$("output-dir").value.trim(), asset_platform:$("asset-platform").value}; }
-function validPaths() { return ["input-dir", "output-dir"].every(id => $(id).reportValidity() && ($(id).value.trim() || (notice("请输入有效的目录。", true), false))); }
+function validPaths() { return ["input-dir", "output-dir"].every(id => $(id).reportValidity() && ($(id).value.trim() || (notice(t("Enter valid directories."), true), false))); }
 function setConnection(message, mode) { const target = $("connection"); target.textContent = message; target.className = `connection ${mode}`; }
 async function refreshEnv(useDefaults = false) {
   await withButton($("refresh-env"), async () => {
     const env = await api("/api/env");
-    setConnection("服务已连接", "ok");
-    const pairs = [["平台",env.platform], ["版本",env.version], ["Python",env.python], ["Blender",env.blender || "未检测到（部分流程需要）"], ["依赖",env.dependencies && Object.fromEntries(Object.entries(env.dependencies).map(([name, version]) => [name, version || "未安装"]))]];
+    setConnection(t("Connected"), "ok");
+    const pairs = [[t("Platform"),env.platform], [t("Version"),env.version], ["Python",env.python], ["Blender",env.blender || t("Blender not detected (some workflows require it)")], [t("Dependencies"),env.dependencies && Object.fromEntries(Object.entries(env.dependencies).map(([name, version]) => [name, version || t("Not installed")]))]];
     $("env-data").replaceChildren(...pairs.flatMap(([key,value]) => [element("dt",key),element("dd",readable(value))]));
     const roots = Array.isArray(env.roots) ? env.roots : env.roots ? [env.roots] : [];
     $("roots").replaceChildren(...roots.map(root => element("li", readable(root?.path ?? root))));
     $("roots-details").hidden = !roots.length;
     state.mobile = Boolean(env.mobile);
     $("workers").max = state.mobile ? 2 : 16;
-    $("workers").placeholder = state.mobile ? "1（默认）" : "2（默认）";
+    $("workers").placeholder = t(state.mobile ? "1 (default)" : "2 (default)");
     $("mobile-hint").textContent = state.mobile
-      ? "Android：请手动填写本机服务有权限读取的客户端资源目录，以及可写的输出目录。其他应用的私有目录通常不可访问，请选择已合法导出的可读副本。浏览目录不会申请系统权限。"
-      : "浏览只显示服务端可访问的目录，不会上传浏览器所在设备上的文件。Android 上需手动指定本机服务有权限读取的客户端目录。";
+      ? t("Android: enter a readable client directory and a writable output directory on this machine. Another app's private directory is usually inaccessible; select a legally exported readable copy. Browsing does not request system permissions.")
+      : t("Browsing shows only directories accessible to the server and never uploads files from this device. On Android, enter a readable client directory available to the local service.");
     if (useDefaults) {
       if (!$("input-dir").value && !env.mobile && env.defaults?.input_dir) $("input-dir").value = env.defaults.input_dir;
     }
   }, error => {
-    setConnection("环境检测失败", "error");
-    $("env-data").replaceChildren(element("dt", "错误"), element("dd", error.message, "error"));
+    setConnection(t("Environment check failed"), "error");
+    $("env-data").replaceChildren(element("dt", t("Error")), element("dd", error.message, "error"));
   });
 }
 
@@ -95,12 +97,12 @@ function markPathsChanged() {
 async function checkPaths() {
   if (!validPaths()) return;
   const seq = ++state.pathSeq;
-  $("check-result").textContent = "正在检查…";
+  $("check-result").textContent = t("Checking…");
   $("check-warnings").hidden = true;
   await withButton($("check-paths"), async () => {
     const result = await api("/api/check", paths());
     if (seq !== state.pathSeq) return;
-    $("check-result").textContent = [result.ok ? "检查通过" : "检查未通过", filesize(result.free_bytes) && `剩余 ${filesize(result.free_bytes)}`, result.project && `项目 ${readable(result.project)}`].filter(Boolean).join(" · ");
+    $("check-result").textContent = [result.ok ? t("Check passed") : t("Check failed"), filesize(result.free_bytes) && t("Free {size}", {size:filesize(result.free_bytes)}), result.project && t("Project {project}", {project:readable(result.project)})].filter(Boolean).join(" · ");
     const warnings = Array.isArray(result.warnings) ? result.warnings : result.warnings ? [result.warnings] : [];
     $("check-warnings").replaceChildren(...warnings.map(message => element("li",readable(message))));
     $("check-warnings").hidden = !warnings.length;
@@ -111,7 +113,7 @@ async function browse(path) {
   const session = state.browser;
   if (!session) return;
   const seq = ++state.browseSeq;
-  $("browse-status").textContent = "正在读取目录…";
+  $("browse-status").textContent = t("Reading directories…");
   $("browse-select").disabled = $("browse-parent").disabled = true;
   $("browse-dirs").replaceChildren();
   try {
@@ -123,7 +125,7 @@ async function browse(path) {
     $("browse-select").disabled = !session.current;
     $("browse-parent").disabled = data.parent == null || data.parent === data.path;
     const dirs = Array.isArray(data.dirs) ? data.dirs : [];
-    $("browse-status").textContent = dirs.length ? `${dirs.length} 个目录${session.current ? "" : " · 请选择可访问的根目录"}` : "没有可显示的子目录。";
+    $("browse-status").textContent = dirs.length ? (session.current ? t("{n} directories", {n:dirs.length}) : t("{n} directories · Choose an accessible root", {n:dirs.length})) : t("No subdirectories to display.");
     $("browse-dirs").replaceChildren(...dirs.map(dir => {
       const button = element("button", `▸ ${dir.name || dir.path}`);
       button.type = "button";
@@ -134,7 +136,7 @@ async function browse(path) {
     if (seq !== state.browseSeq || state.browser !== session) return;
     $("browse-status").textContent = error.message;
     if (path) {
-      const roots = element("button", "查看可访问的根目录");
+      const roots = element("button", t("View accessible roots"));
       roots.type = "button";
       roots.addEventListener("click", () => browse(""));
       $("browse-dirs").append(roots);
@@ -155,14 +157,14 @@ function visibleCharacters() {
 function updateCharacterCount() {
   $("select-characters").disabled = !visibleCharacters().length;
   $("clear-characters").disabled = !state.selected.size;
-  $("character-count").textContent = state.characters === null ? "未读取" : `已选 ${state.selected.size} / ${state.characters.length}`;
+  $("character-count").textContent = state.characters === null ? t("Not loaded") : t("Selected {n} / {total}", {n:state.selected.size, total:state.characters.length});
   updatePipelineSummary();
 }
 function renderCharacters() {
   const visible = visibleCharacters();
   updateCharacterCount();
   if (!visible.length) {
-    $("characters").replaceChildren(element("p", state.characters === null ? "尚无角色可显示" : state.characters.length ? "没有匹配的角色。" : "此路径尚无可用角色，请先扫描或建立索引。", "empty"));
+    $("characters").replaceChildren(element("p", state.characters === null ? t("No characters to display") : state.characters.length ? t("No matching characters.") : t("No available characters for this path. Scan or build an index first."), "empty"));
     return;
   }
   $("characters").replaceChildren(...visible.map(character => {
@@ -176,7 +178,7 @@ function renderCharacters() {
     }
     const info = element("span");
     const count = value => Array.isArray(value) ? value.length : value ?? "—";
-    info.append(element("strong",character.name || id),element("small",`${id} · 网格 ${count(character.meshes)} · 动画 ${count(character.clips)}`));
+    info.append(element("strong",character.name || id),element("small",`${id} · ${t("Meshes {meshes} · Animations {clips}", {meshes:count(character.meshes), clips:count(character.clips)})}`));
     label.append(info);
     return label;
   }));
@@ -184,7 +186,7 @@ function renderCharacters() {
 async function loadCharacters() {
   if (!validPaths()) return;
   const seq = ++state.charSeq;
-  $("character-count").textContent = "正在读取…";
+  $("character-count").textContent = t("Loading characters…");
   await withButton($("load-characters"), async () => {
     const data = await api("/api/characters", paths());
     if (seq !== state.charSeq) return;
@@ -192,7 +194,7 @@ async function loadCharacters() {
     const available = new Set(state.characters.map(character => String(character.id)));
     state.selected = new Set([...state.selected].filter(id => available.has(id)));
     renderCharacters();
-    if (data.indexed === false) $("character-count").append(" · 未建立资源索引");
+    if (data.indexed === false) $("character-count").append(t(" · Resource index not built"));
   }, error => { if (seq === state.charSeq) $("character-count").textContent = error.message; });
 }
 
@@ -203,7 +205,7 @@ function scenarioName() {
 }
 function updatePipelineSummary() {
   $("custom-scene").hidden = document.querySelector('input[name="pipeline"]:checked').value !== "custom";
-  $("submit-summary").textContent = `${scenarioName()} · ${state.selected.size ? `已选 ${state.selected.size} 个角色` : "不限制角色"}`;
+  $("submit-summary").textContent = `${scenarioName()} · ${state.selected.size ? t("Selected {n} characters", {n:state.selected.size}) : t("All characters")}`;
 }
 function config() {
   const options = {};
@@ -236,10 +238,10 @@ function drawer(show) {
   if (show) $("close-drawer").focus(); else if (state.drawerTrigger instanceof HTMLElement) state.drawerTrigger.focus();
 }
 function endpoint(id, action = "") { return `/api/jobs/${encodeURIComponent(id)}${action ? `/${action}` : ""}`; }
-function statusLabel(job) { return labels[job.status] || job.status || "状态未知"; }
-function jobTitle(job) { return `${statusLabel(job)} · ${job.config?.pipeline || "任务"} · ${job.id} · ${date(job.created)}`; }
+function statusLabel(job) { return t(labels[job.status] || job.status || "Unknown status"); }
+function jobTitle(job) { return `${statusLabel(job)} · ${job.config?.pipeline || t("Task")} · ${job.id} · ${date(job.created)}`; }
 function rememberJob(job) {
-  if (!job?.id) throw new Error("服务器未返回任务 ID。");
+  if (!job?.id) throw new Error(t("The server did not return a job ID."));
   state.jobSeq++;
   const id = String(job.id);
   state.jobs = [job, ...state.jobs.filter(item => String(item.id) !== id)];
@@ -250,7 +252,7 @@ function renderJobs(preferred = state.jobId) {
   const opts = state.jobs.map(job => {
     const opt = element("option", jobTitle(job)); opt.value = String(job.id); return opt;
   });
-  if (!opts.length) { const opt = element("option", "暂无任务"); opt.value = ""; opts.push(opt); }
+  if (!opts.length) { const opt = element("option", t("No tasks yet")); opt.value = ""; opts.push(opt); }
   $("jobs").replaceChildren(...opts);
   $("jobs").value = opts.some(opt => opt.value === preferred) ? preferred : opts[0].value;
 }
@@ -274,14 +276,14 @@ function showJob(job) {
   $("job-overview").hidden = !job;
   if (!job) return;
   $("job-status").textContent = statusLabel(job);
-  $("job-stage").textContent = job.stage ? `阶段：${readable(job.stage)}` : "";
+  $("job-stage").textContent = job.stage ? t("Stage: {stage}", {stage:readable(job.stage)}) : "";
   const progress = job.progress;
   const raw = typeof progress === "object" && progress ? (progress.percent ?? progress.value ?? (progress.total ? 100 * progress.current / progress.total : null)) : progress;
   const value = Number(raw);
   if (raw != null && raw !== "" && Number.isFinite(value)) $("job-progress").value = Math.max(0, Math.min(100, value));
   else if (active.has(job.status)) $("job-progress").removeAttribute("value");
   else $("job-progress").value = ["succeeded","success","complete","completed","done"].includes(job.status) ? 100 : 0;
-  $("job-summary").textContent = [job.project && `项目 ${readable(job.project)}`, job.created && `创建 ${date(job.created)}`, job.started && `开始 ${date(job.started)}`, job.ended && `结束 ${date(job.ended)}`, (typeof raw === "number" && Number.isFinite(raw)) && `进度 ${raw.toFixed(0)}%`].filter(Boolean).join(" · ");
+  $("job-summary").textContent = [job.project && t("Project {project}", {project:readable(job.project)}), job.created && t("Created {time}", {time:date(job.created)}), job.started && t("Started {time}", {time:date(job.started)}), job.ended && t("Ended {time}", {time:date(job.ended)}), (typeof raw === "number" && Number.isFinite(raw)) && t("Progress {value}%", {value:raw.toFixed(0)})].filter(Boolean).join(" · ");
   $("job-error").hidden = !job.error;
   $("job-error").textContent = job.error ? readable(job.error) : "";
   $("cancel-job").hidden = !active.has(job.status);
@@ -299,7 +301,7 @@ function selectJob(id, force = false) {
     closeStream();
     state.nextEvent = 0;
     $("log").replaceChildren();
-    $("stream-status").textContent = id ? "正在连接日志…" : "选择一个任务";
+    $("stream-status").textContent = id ? t("Connecting to log…") : t("Select a task");
     if (id) streamLog(id);
     if (state.results) loadResults();
   }
@@ -329,7 +331,7 @@ function streamLog(id, after = 0) {
   const source = new EventSource(`${endpoint(id, "events")}?after=${after}`);
   state.stream = source;
   const current = () => state.stream === source && state.jobId === id;
-  source.onopen = () => { if (current()) $("stream-status").textContent = "实时连接 · 最近 1600 行"; };
+  source.onopen = () => { if (current()) $("stream-status").textContent = t("Live connection · last 1600 lines"); };
   source.onmessage = message => {
     if (!current()) return;
     try { addLine(JSON.parse(message.data)); } catch { addLine({line:message.data}); }
@@ -337,14 +339,14 @@ function streamLog(id, after = 0) {
   source.addEventListener("done", () => {
     if (!current()) return;
     closeStream();
-    $("stream-status").textContent = "日志已结束 · 最近 1600 行";
+    $("stream-status").textContent = t("Log finished · last 1600 lines");
     refreshJobs().catch(() => {});
     if (state.results) loadResults();
   });
   source.onerror = () => {
     if (!current()) return;
     source.close(); state.stream = null;
-    $("stream-status").textContent = "日志连接中断 · 正在重试";
+    $("stream-status").textContent = t("Log connection interrupted · retrying");
     state.reconnect = setTimeout(() => { state.reconnect = null; if (state.jobId === id && !state.stream) streamLog(id, state.nextEvent); }, 1500);
   };
 }
@@ -360,26 +362,31 @@ function tab(results) {
 async function loadResults() {
   const seq = ++state.resultSeq, id = state.jobId;
   $("result-chars").replaceChildren(); $("result-files").replaceChildren();
-  $("results-summary").textContent = id ? "正在读取输出…" : "选择任务查看输出。";
+  $("results-summary").textContent = id ? t("Loading outputs…") : t("Select a task to inspect its output.");
   if (!id) return;
   try {
     const data = await api(endpoint(id, "results"));
     if (seq !== state.resultSeq || id !== state.jobId) return;
     const files = Array.isArray(data.files) ? data.files : [], characters = Array.isArray(data.characters) ? data.characters : [];
-    $("results-summary").textContent = files.length || characters.length ? `${files.length} 个文件 · ${characters.length} 个角色${data.truncated ? " · 列表已达展示上限" : ""}` : "暂无输出。运行中的任务稍后可能会生成文件。";
+    $("results-summary").textContent = files.length || characters.length ? t("{files} files · {characters} characters{truncated}", {files:files.length, characters:characters.length, truncated:data.truncated ? t(" · List reached display limit") : ""}) : t("No output yet. A running job may create files later.");
     if (characters.length) {
       const list = element("ul");
-      characters.forEach(character => list.append(element("li", `${character.id}：${Array.isArray(character.clips) ? `${character.clips.length} 个动画片段${character.clips.length ? `（${character.clips.map(item => item?.name ?? item?.id ?? readable(item)).join("、")}）` : ""}` : `动画 ${readable(character.clips)}`}`)));
-      $("result-chars").append(element("h3", "角色动画"), list);
+      characters.forEach(character => {
+        const clips = Array.isArray(character.clips)
+          ? `${t("{n} animation clips", {n:character.clips.length})}${character.clips.length ? `${language === "zh-CN" ? "（" : " ("}${character.clips.map(item => item?.name ?? item?.id ?? readable(item)).join(language === "zh-CN" ? "、" : ", ")}${language === "zh-CN" ? "）" : ")"}` : ""}`
+          : t("Animations {value}", {value:readable(character.clips)});
+        list.append(element("li", `${character.id}${language === "zh-CN" ? "：" : ": "}${clips}`));
+      });
+      $("result-chars").append(element("h3", t("Character animations")), list);
     }
     for (const file of files) {
-      const row = element("li"), url = localURL(file.url), name = file.path || "未命名文件";
+      const row = element("li"), url = localURL(file.url), name = file.path || t("Untitled file");
       if (url) { const link = element("a", name); link.href = url; link.download = ""; row.append(link); }
       else row.append(element("span", name));
       row.append(element("span",filesize(file.size),"file-size"));
       $("result-files").append(row);
     }
-  } catch (error) { if (seq === state.resultSeq && id === state.jobId) $("results-summary").textContent = `无法读取输出：${error.message}`; }
+  } catch (error) { if (seq === state.resultSeq && id === state.jobId) $("results-summary").textContent = t("Unable to read outputs: {error}", {error:error.message}); }
 }
 
 pathFields.forEach(id => $(id).addEventListener(id === "asset-platform" ? "change" : "input", markPathsChanged));
@@ -407,7 +414,7 @@ $("workflow").addEventListener("submit", event => {
   withButton($("submit-job"), async () => {
     const result = await api("/api/jobs", config());
     rememberJob(result.job || result);
-    notice("任务已提交。");
+    notice(t("Job submitted."));
     tab(false); drawer(true);
   });
 });
@@ -435,8 +442,8 @@ $("follow-log").addEventListener("change", () => { if ($("follow-log").checked) 
 document.querySelectorAll(".node>header").forEach(header => {
   const node = header.closest(".node");
   const toggle = element("button", "−");
-  toggle.type = "button"; toggle.className = "node-toggle"; toggle.title = "折叠 / 展开节点";
-  toggle.setAttribute("aria-label", "折叠或展开节点"); toggle.setAttribute("aria-expanded", "true");
+  toggle.type = "button"; toggle.className = "node-toggle"; toggle.title = t("Collapse / expand node");
+  toggle.setAttribute("aria-label", t("Collapse or expand node")); toggle.setAttribute("aria-expanded", "true");
   header.append(toggle);
   toggle.addEventListener("click", event => {
     event.stopPropagation();
@@ -510,6 +517,12 @@ window.addEventListener("resize", () => {
 });
 
 updatePipelineSummary();
+$("language-toggle").textContent = language === "zh-CN" ? "English" : "中文";
+$("language-toggle").addEventListener("click", () => {
+  const next = language === "en" ? "zh-CN" : "en";
+  try { localStorage.setItem("aniimo-lang", next); } catch (_) {}
+  const url = new URL(location.href); url.searchParams.set("lang", next); location.href = url.href;
+});
 drawer(window.matchMedia("(min-width:1051px)").matches);
 refreshEnv(true);
 refreshJobs().catch(() => {});

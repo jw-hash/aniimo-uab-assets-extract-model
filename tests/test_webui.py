@@ -1,6 +1,8 @@
 import http.client
 import json
+from html.parser import HTMLParser
 from pathlib import Path
+import re
 import sys
 from tempfile import TemporaryDirectory
 from threading import Thread
@@ -48,6 +50,30 @@ class WorkbenchTest(unittest.TestCase):
             base, final = output_paths()
         self.assertEqual(base.relative_to(project).as_posix(), 'V5/.work/base/Blender')
         self.assertEqual(final.relative_to(project).as_posix(), 'V5/NLA120_MirrorX')
+
+    def test_interface_has_complete_localisation_dictionary(self):
+        static = Path(__file__).resolve().parent.parent / 'aniimo/static'
+        source = (static / 'i18n.js').read_text(encoding='utf-8')
+        obj = source.split('const zh = ', 1)[1].split('\n  };', 1)[0].strip().lstrip('{').rstrip().rstrip(',')
+        translations = json.loads('{' + obj + '}')
+        self.assertTrue(translations)
+        self.assertIn('Input & Output', translations)
+        reversed_map = {value: key for key, value in translations.items()}
+        texts = []
+        class Collect(HTMLParser):
+            def handle_data(self, data):
+                data = data.strip()
+                if data and re.search('[\u4e00-\u9fff]', data) and data != '中文':
+                    texts.append(data)
+            def handle_starttag(self, tag, attrs):
+                for key, value in attrs:
+                    if key in ('placeholder', 'title', 'aria-label') and value and re.search('[\u4e00-\u9fff]', value):
+                        texts.append(value)
+        Collect().feed((static / 'index.html').read_text(encoding='utf-8'))
+        self.assertEqual([value for value in texts if value not in reversed_map], [])
+        app = (static / 'app.js').read_text(encoding='utf-8')
+        keys = re.findall(r'\bt\("([^"]+)"', app)
+        self.assertEqual([key for key in keys if key not in translations], [])
 
     def test_queue_cancel_interrupt_and_replay(self):
         q = Jobs(self.root / 'state', '', start=False)

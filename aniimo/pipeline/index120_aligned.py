@@ -37,16 +37,16 @@ def project(dest, g):
 
 
 PAGE = '''<!doctype html>
-<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Parmon · 120 fps</title>
 <style>body{max-width:960px;margin:40px auto;padding:0 20px;background:#101d27;color:#e1edf2;font:16px/1.7 system-ui}
 a{color:#7de1cc}input{border:1px solid #456673;border-radius:6px;background:#1d3040;color:inherit;padding:12px;width:260px}
 summary{padding:10px 12px;background:#1c3241;margin-top:6px;border-radius:6px;cursor:pointer}
 td,th{text-align:left;padding:4px 14px}table{font-variant-numeric:tabular-nums;width:100%}tr:nth-child(even){background:#162934}</style>
 <small>ANIIMO / BLENDER 4.5 / NLA / MIRROR X</small>
-<h1>Parmon · 120 fps · 每个动作独立 NLA 轨道</h1><p>%%TOTAL%%</p>
-<p>展开编号查看动作的起止帧，点击编号可打开对应的工程。播放前，先静音当前轨道，再启用目标轨道，回到第 1 帧。</p>
-<p><input type="search" placeholder="搜索编号或动作" id="search" aria-label="搜索编号或动作">　<a href="Actions.csv">动作清单</a></p>
+<h1>Parmon · 120 fps · Independent NLA tracks</h1><p>%%TOTAL%%</p>
+<p>Expand a character to inspect each clip's frame range, then click its ID to open the project. Before playback, mute the current track, enable the target track and return to frame 1.</p>
+<p><input type="search" placeholder="Search ID or action" id="search" aria-label="Search ID or action">　<a href="Actions.csv">Action list</a></p>
 %%ROWS%%
 <script>
 const q=document.querySelector('#search');q.oninput=()=>{const t=q.value.trim().toLowerCase();
@@ -71,8 +71,8 @@ def main():
     details, no_clips, not_sampled = [], [], []
     with (dest / 'Actions.csv').open('w', encoding='utf-8-sig', newline='') as fp:
         csv_out = csv.writer(fp)
-        csv_out.writerow(['角色 ID','工程','序号','Action','开始帧','结束帧（含）','曲线数','动作本地起点',
-                          '动作本地终点','轨道','时长（秒）','根运动','默认启用'])
+        csv_out.writerow(['Character ID','Project','Index','Action','Start frame','End frame (inclusive)','Curves',
+                          'Local action start','Local action end','Track','Duration (s)','Root motion','Enabled by default'])
         for filename, p in projects:
             g, mode, clips = p['id'], p['root_motion'], p['clips']
             last = max((c[2] for c in clips), default=0)
@@ -92,10 +92,10 @@ def main():
                 csv_out.writerow([g, filename, i, *clip, round(seconds, 6), mode, i == 1])
                 clip_rows.append(f'<tr><td><b>{html.escape(label)}</b><br>{html.escape(name)}</td>'
                                  f'<td>{lo}–{hi}</td><td>{seconds:.3f}</td></tr>')
-            details.append(f'<details><summary><a href="{filename}">{g}</a>　{len(clips)} 个动作 · 最长 {last} 帧 · {mode}'
-                           '</summary><table><thead><tr><th>轨道 / Action</th><th>起止帧</th><th>秒</th></tr></thead>'
+            details.append(f'<details><summary><a href="{filename}">{g}</a>　{len(clips)} actions · longest {last} frames · {mode}'
+                           '</summary><table><thead><tr><th>Track / Action</th><th>Frame range</th><th>Seconds</th></tr></thead>'
                            '<tbody>' + ''.join(clip_rows) + '</tbody></table></details>')
-    summary = f'{totals["animated"]} 个有动画的工程 · {totals["actions"]:,} 个片段（含跨工程复用）'
+    summary = f'{totals["animated"]} animated projects · {totals["actions"]:,} clips (including reuse across projects)'
     (dest / 'index.html').write_text(PAGE.replace('%%TOTAL%%', summary).replace('%%ROWS%%', ''.join(details)),
                                     encoding='utf-8')
     write_json(dest / 'audit.json', dict(totals=totals, no_clips=no_clips, not_sampled=not_sampled))

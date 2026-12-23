@@ -42,7 +42,7 @@ def bind(arm):
  for area in (bpy.context.screen.areas if bpy.context.screen else ()):
   if area.type=='DOPESHEET_EDITOR' and area.ui_type=='TIMELINE':area.type='NLA_EDITOR';area.spaces.active.show_markers=True
  s['Parmon action count']=len(rows);s['Playback']='NLA: every track begins at 1. Enable only one track.'
- text=bpy.data.texts.new('Parmon - Action index');text.write('NLA / 动作索引  |  起始帧 - 结束帧  |  动作名称\n'+''.join(f'{lo:6d} - {hi:6d}  {name}\n' for name,lo,hi,*_ in rows))
+ text=bpy.data.texts.new('Parmon - Action index');text.write('NLA / Action index  |  Start frame - End frame  |  Action name\n'+''.join(f'{lo:6d} - {hi:6d}  {name}\n' for name,lo,hi,*_ in rows))
  return rows
 def check(arm,rows,mode,sample=False):
  s=bpy.context.scene;ad=arm.animation_data;assert len(rows)==len(bpy.data.actions)

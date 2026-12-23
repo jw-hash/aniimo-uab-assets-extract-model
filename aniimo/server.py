@@ -58,7 +58,7 @@ def state_lock(state):
                 import fcntl
                 fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as exc:
-            raise UserError('此状态目录已经被另一个 WebUI 使用。') from exc
+            raise UserError('This state directory is already in use by another WebUI instance.') from exc
         yield
 
 
@@ -113,7 +113,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             f = path.open('rb')
         except OSError as exc:
-            raise UserError('文件不存在或无法读取。') from exc
+            raise UserError('The file does not exist or cannot be read.') from exc
         disposition = {'Content_Disposition': "attachment; filename*=UTF-8''"+quote(path.name, safe='')} if download else {}
         with f:
             kind = 'application/octet-stream' if download else mimetypes.guess_type(path.name)[0] or 'application/octet-stream'
@@ -122,9 +122,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def api_body(self):
         if not hmac.compare_digest(self.headers.get('X-Token', '').encode(), self.server.token.encode()):
-            raise UserError('无效的会话令牌；请刷新页面。')
+            raise UserError('Invalid session token; refresh the page.')
         if self.headers.get_content_type() != 'application/json' or self.headers.get('Transfer-Encoding'):
-            raise UserError('需要 application/json 请求。')
+            raise UserError('An application/json request is required.')
         try:
             size = int(self.headers.get('Content-Length', 0))
             if not 0 < size <= 64 * 1024:
@@ -134,20 +134,20 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError
             return data
         except (ValueError, UnicodeError) as exc:
-            raise UserError('请求内容无效或过大。') from exc
+            raise UserError('The request body is invalid or too large.') from exc
 
     def browse(self, body):
         text = body.get('path', '')
         if not text:
             return dict(path='', parent=None, dirs=[dict(name=str(p), path=str(p)) for p in self.server.roots])
-        p = path_value(text, '浏览目录')
+        p = path_value(text, 'Directory to browse')
         if not any(inside(p, r) for r in self.server.roots):
-            raise UserError('不在可浏览范围；可在路径框中直接输入可访问的目录，或用 --allow-root 添加浏览范围。')
+            raise UserError('Outside the browse roots. Type an accessible directory in the path field or add a root with --allow-root.')
         try:
             with os.scandir(p) as ls:
                 dirs = sorted((e.name for e in ls if e.is_dir(follow_symlinks=False) and not e.name.startswith('.')), key=str.casefold)[:1500]
         except OSError as exc:
-            raise UserError('不能读取此目录，可能是路径无效或访问受限。') from exc
+            raise UserError('Cannot read this directory. The path may be invalid or access may be denied.') from exc
         parent = str(p.parent) if p.parent != p and any(inside(p.parent, r) for r in self.server.roots) else ''
         return dict(path=str(p), parent=parent, dirs=[dict(name=n, path=str(p / n)) for n in dirs])
 
@@ -197,9 +197,9 @@ class Handler(BaseHTTPRequestHandler):
         original = project / rel
         p = original.resolve()
         if not inside(p, project) or p == project or p.suffix.lower() not in OUTPUTS or any(x.startswith('.') for x in p.relative_to(project).parts):
-            raise UserError('文件不在指定项目的输出范围内。')
+            raise UserError('The file is outside the selected project outputs.')
         if p.relative_to(project).parts[0] in ('cache', 'base') or 'base' in p.relative_to(project).parts[:-1] or original != p:
-            raise UserError('不能下载临时文件、缓存或符号链接。')
+            raise UserError('Temporary files, caches and symbolic links cannot be downloaded.')
         return p
 
     def results(self, key, project):
@@ -233,7 +233,7 @@ class Handler(BaseHTTPRequestHandler):
             origin = self.headers.get('Origin')
             if host not in self.server.hostnames or origin not in (None, f'http://{host}') or self.headers.get('Sec-Fetch-Site') == 'cross-site':
                 self.close_connection = True
-                self.json(dict(error='只允许从本机 WebUI 访问。'), 403)
+                self.json(dict(error='Access is allowed only from this local WebUI.'), 403)
                 return
             parsed = urlsplit(self.path)
             path = unquote(parsed.path)
@@ -243,7 +243,7 @@ class Handler(BaseHTTPRequestHandler):
                 if path == '/':
                     html = (STATIC / 'index.html').read_text(encoding='utf-8').replace('__TOKEN__', self.server.token)
                     return self.send_bytes(html.encode(), 'text/html; charset=utf-8')
-                if path in ('/app.js', '/styles.css'):
+                if path in ('/app.js', '/styles.css', '/i18n.js'):
                     return self.send_file(STATIC / path[1:])
                 if (match := re.fullmatch('/icons/([0-9]{5,7})\\.png', path)) and match[1] in self.server.icons:
                     return self.send_file(self.server.icons[match[1]])
@@ -260,9 +260,9 @@ class Handler(BaseHTTPRequestHandler):
                     return self.json(self.characters(data))
                 if path == '/api/check':
                     _, _, plat, project, free = locations(data)
-                    warnings = ['输出空间不足 5 GiB；请核对选中任务的空间需求。'] if free < 5 * 1024**3 else []
+                    warnings = ['Less than 5 GiB of output space remains; check the requirements of the selected job.'] if free < 5 * 1024**3 else []
                     if plat == 'android':
-                        warnings.append('安卓客户端资源格式随版本变化；扫描阶段会报告不支持的容器和纹理。')
+                        warnings.append('Android client formats vary by version; scanning reports unsupported containers and textures.')
                     return self.json(dict(ok=True, free_bytes=free, warnings=warnings, project=str(project)))
             if match := JOB_ROUTE.fullmatch(path):
                 key, action, rel = match.groups()
@@ -272,7 +272,7 @@ class Handler(BaseHTTPRequestHandler):
                         return self.json(manager.cancel(key))
                     if action == 'retry':
                         if job['status'] not in TERMINAL:
-                            raise UserError('任务尚未结束。')
+                            raise UserError('The job has not finished yet.')
                         return self.json(manager.submit(job['config']), 201)
                 elif action is None:
                     return self.json(job)
@@ -291,12 +291,12 @@ class Handler(BaseHTTPRequestHandler):
                 elif action in ('results', 'files'):
                     project = Path(job['project'])
                     if project != project.resolve():
-                        raise UserError('输出目录已被重定向。')
+                        raise UserError('The output directory was redirected.')
                     if action == 'results':
                         return self.json(self.results(key, project))
                     if rel:
                         return self.send_file(self.result_file(project, rel), download=True)
-            return self.json(dict(error='未找到此接口。'), 404)
+            return self.json(dict(error='API endpoint not found.'), 404)
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             self.close_connection = True
         except (OSError, ValueError) as exc:
@@ -323,8 +323,8 @@ def main(argv=None):
     if not 0 <= args.port <= 65535:
         parser.error('invalid port')
     try:
-        state = path_value(args.state_dir, '任务状态目录')
-        roots = list(dict.fromkeys([*default_roots(), *(path_value(d, '目录浏览范围') for d in args.allow_root)]))
+        state = path_value(args.state_dir, 'Task state directory')
+        roots = list(dict.fromkeys([*default_roots(), *(path_value(d, 'Directory browse root') for d in args.allow_root)]))
         blender = detect_blender(args.blender)
         with state_lock(state):
             tasks = Jobs(state, blender)

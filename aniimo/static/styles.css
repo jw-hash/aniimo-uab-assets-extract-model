@@ -16,3 +16,5 @@ body.drawing{overflow:hidden}.log{min-height:0;max-height:100%}.results h3{font-
 }
 @media(min-width:1051px) and (max-width:1300px){:root{--log-w:340px}.canvas{padding-inline:18px}.graph{gap:16px}}
 @media(max-width:1050px){.canvas{margin-right:0}.node>header{cursor:pointer;touch-action:auto}}
+#language-toggle{min-height:34px;padding:4px 9px;font-size:12px;color:#a1efe1;border-color:#496379}
+@media(max-width:520px){.connection{font-size:0;gap:0}.connection::before{margin-right:0}.brand>div{display:block}.brand span:not(.brand-icon){display:none}.topbar{gap:5px;padding-inline:9px}.top-actions{gap:5px}.top-actions button{padding-inline:7px}#open-drawer{padding-inline:7px}#language-toggle{padding-inline:6px}}

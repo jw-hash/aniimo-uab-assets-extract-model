@@ -30,6 +30,7 @@
 ## Features
 
 - **ComfyUI-inspired workspace.** A dark dotted canvas with colour-coded ports, dependency lines and node cards. Desktop nodes can be collapsed and dragged; double-click a header to reset its position. Narrow screens switch to a single-column sequence of step cards, so the workflow does not require horizontal panning.
+- **Complete English and Simplified Chinese interfaces.** The workbench starts in English. Use **中文** in the top bar to switch immediately to the complete Chinese interface (or open `/?lang=zh-CN`; use `/?lang=en` or the **English** button to switch back). The choice is remembered in the browser. Controls, placeholders, accessibility labels, validation, job statuses, log chrome, search and results are localised; the new WebUI service, scheduler and v5 pipeline emit English messages.
 - **Independent input and output paths.** Enter each path, browse directories visible to the local service, and check permissions and free space. Sniffing recognises `.uab`, `.bundle`, and files beginning with UnityFS, UnityWeb or UnityRaw headers. Both fields start empty and are never prefilled with a local username.
 - **Live log on the right.** On desktop the log stays docked on the right. Drag its left edge (or use the arrow keys / Home) to resize it, or collapse it. On phones, **任务与日志** (*Tasks and logs*) opens a full-screen drawer. Entries include time, stage, severity, elapsed time, real tool output and errors. Auto-scroll can be paused and the complete log downloaded.
 - **Characters and presets.** Load the bundled character illustrations before a scan, or the real mesh/animation index after scanning. Search or batch-select IDs, choose the asset platform and workflow, and adjust workers, LOD, variants, parts, animation regex, root motion and fur options.
@@ -236,7 +237,8 @@ aniimo/
   settings.py                    Path, platform and option validation; environment report
   legacy.py                      Adapter for the original extractors and exporters
   static/
-    index.html                   Local workbench markup (Chinese interface labels)
+    index.html                   Local workbench markup (localised at runtime)
+    i18n.js                      English/Simplified Chinese interface dictionary and switch
     styles.css                   Desktop node canvas and mobile drawer layout
     app.js                       Character browser, job/log stream, node interaction
   pipeline/
@@ -259,4 +261,4 @@ Aniimo_UI_Img_ResearchBook_Enter/  Original character illustrations
 uab_extract.py, uab_to_model*.py Original command-line tools and compatibility entry points
 ```
 
-The interface labels are in Simplified Chinese; this English README maps them to English descriptions. For a complete Simplified Chinese guide, see [README.zh-CN.md](README.zh-CN.md). The original repository's CLI code, illustrations and usage notes are retained; see [LICENSE](LICENSE) for the MIT licence and [the original CLI notes](docs/ORIGINAL_CLI.md) for historical usage. No game assets or user caches are included in this project.
+The browser interface defaults to English and includes a complete Simplified Chinese switch in the top bar. Server-side validation, scheduler events and the v5 pipeline emit English messages. The archived v4/v4.4/v4.5 exporters are preserved as original compatibility tools and may still write their historical Chinese console messages. For a complete Simplified Chinese guide, see [README.zh-CN.md](README.zh-CN.md). The original repository's CLI code, illustrations and usage notes are retained; see [LICENSE](LICENSE) for the MIT licence and [the original CLI notes](docs/ORIGINAL_CLI.md) for historical usage. No game assets or user caches are included in this project.

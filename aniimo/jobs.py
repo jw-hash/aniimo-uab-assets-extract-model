@@ -61,7 +61,7 @@ class Jobs:
             CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT, job TEXT NOT NULL,
                 ts REAL, stage TEXT, level TEXT, line TEXT);
             CREATE INDEX IF NOT EXISTS events_by_job ON events(job, seq);''')
-            c.execute("UPDATE jobs SET status='interrupted',ended=?,error='服务已重启，请点击重试。' WHERE status IN ('running','queued')", (time.time(),))
+            c.execute("UPDATE jobs SET status='interrupted',ended=?,error='The service restarted. Click Retry to run this job again.' WHERE status IN ('running','queued')", (time.time(),))
         if start:
             self.thread = Thread(target=self.loop, name='aniimo-jobs', daemon=True)
             self.thread.start()
@@ -74,7 +74,7 @@ class Jobs:
     @staticmethod
     def job(row):
         if row is None:
-            raise UserError('找不到任务。')
+            raise UserError('Job not found.')
         job = dict(row)
         job['config'] = json.loads(job['config'])
         return job
@@ -91,14 +91,14 @@ class Jobs:
         config, project = job_config(body)
         opts, pipeline = config['options'], config['pipeline']
         if (pipeline in BLENDER_PIPELINES or pipeline in LEGACY and any(opts.get(k) for k in ('fbx', 'blend', 'shell_fur'))) and not self.blender:
-            raise UserError('此任务需要 Blender。请安装 Blender 4.5 LTS 或设置 --blender，再运行。')
+            raise UserError('This workflow requires Blender. Install Blender 4.5 LTS or set --blender and try again.')
         deps = dependencies()
         if pipeline in ('scan', 'export', 'platform', 'all', *LEGACY) and any(not deps[k] for k in ('UnityPy', 'numpy', 'PIL')):
-            raise UserError('缺少 UnityPy、NumPy 或 Pillow，请先安装 requirements.txt。')
+            raise UserError('UnityPy, NumPy or Pillow is missing. Install requirements.txt first.')
         key = uuid4().hex
         with self.cv, closing(self.connect()) as c, c:
             if self.closed:
-                raise UserError('服务正在关闭。')
+                raise UserError('The service is shutting down.')
             c.execute('INSERT INTO jobs VALUES(?,?,?,?,?,?,?,?,?,?)', (key, 'queued', json.dumps(config), None, time.time(), None, None, None, str(project), None))
             self.cv.notify_all()
         return self.get(key)
@@ -121,7 +121,7 @@ class Jobs:
         with self.cv:
             j = self.get(key)
             if j['status'] not in TERMINAL:
-                self.update(key, status='cancelled', ended=time.time(), error='用户已取消。')
+                self.update(key, status='cancelled', ended=time.time(), error='Cancelled by the user.')
                 if self.active == key and self.process is not None:
                     stop_process(self.process)
                 self.cv.notify_all()
@@ -168,9 +168,9 @@ class Jobs:
         key, cfg = job['id'], job['config']
         _, project = job_config(cfg)
         if str(project) != job['project']:
-            raise UserError('项目目录已发生变化。')
+            raise UserError('The project directory has changed.')
         if project.is_dir() and any(p.is_symlink() or getattr(p, 'is_junction', lambda: False)() for p in project.rglob('*')):
-            raise UserError('输出工作区中存在符号链接或联接；请使用独立输出目录。')
+            raise UserError('The output workspace contains a symbolic link or junction; use an independent output directory.')
         tmp = project / '.tmp'
         tmp.mkdir(parents=True, exist_ok=True)
         opts = cfg['options']
@@ -187,7 +187,7 @@ class Jobs:
                 p = self.process = subprocess.Popen(command, cwd=project, env=env, stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT, text=True, encoding='utf-8', errors='replace',
                     start_new_session=os.name != 'nt', creationflags=getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0))
-            self.event(key, stage, 'info', f'开始：{stage}')
+            self.event(key, stage, 'info', f'Starting stage: {stage}')
             started = time.monotonic()
             try:
                 with p.stdout:
@@ -204,8 +204,8 @@ class Jobs:
             if self.closed or self.get(key)['status'] == 'cancelled':
                 return
             if code:
-                raise RuntimeError(f'阶段 {stage} 失败（退出代码 {code}）。请查看详细日志。')
-            self.event(key, stage, 'info', f'完成：{stage}（{time.monotonic()-started:.1f} 秒）')
+                raise RuntimeError(f'Stage {stage} failed (exit code {code}). Check the detailed log.')
+            self.event(key, stage, 'info', f'Completed stage: {stage} ({time.monotonic()-started:.1f}s)')
 
 
 def stop_process(p):

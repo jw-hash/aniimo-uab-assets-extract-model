@@ -38,39 +38,39 @@ def inside(path, root):
 
 def path_value(value, label):
     if not isinstance(value, str) or not value.strip() or len(value) > 4096 or '\x00' in value:
-        raise UserError(f'{label}：请输入有效的本机绝对路径。')
+        raise UserError(f'{label}: enter a valid local absolute path.')
     p = Path(value.strip()).expanduser()
     if not p.is_absolute():
-        raise UserError(f'{label}：必须是绝对路径。')
+        raise UserError(f'{label}: the path must be absolute.')
     if os.name == 'nt' and str(p).startswith(('\\\\', '//')):
-        raise UserError(f'{label}：仅支持本机目录，不支持 UNC 路径。')
+        raise UserError(f'{label}: local directories only; UNC paths are not supported.')
     return p.resolve()
 
 
 def locations(body):
     if not isinstance(body, dict):
-        raise UserError('需要 JSON 对象。')
-    source = path_value(body.get('input_dir'), '游戏目录')
-    dest = path_value(body.get('output_dir'), '输出目录')
+        raise UserError('A JSON object is required.')
+    source = path_value(body.get('input_dir'), 'Game directory')
+    dest = path_value(body.get('output_dir'), 'Output directory')
     asset_platform = body.get('asset_platform', 'auto')
     if asset_platform not in PLATFORMS:
-        raise UserError('未知的客户端资源平台。')
+        raise UserError('Unknown client asset platform.')
     try:
         with os.scandir(source) as scan:
             next(scan, None)
     except (PermissionError, FileNotFoundError, NotADirectoryError) as exc:
         if isinstance(exc, PermissionError):
-            raise UserError('没有权限读取游戏目录。Android 应用私有目录通常不可直接访问；请选择合法导出的可读副本。') from exc
-        raise UserError('找不到可读取的游戏目录。') from exc
+            raise UserError('Permission denied reading the game directory. Android app-private storage is usually inaccessible; choose a legally exported readable copy.') from exc
+        raise UserError('The game directory does not exist or cannot be read.') from exc
     if inside(dest, source) or inside(source, dest) or inside(dest, ROOT):
-        raise UserError('游戏、输出和项目源码目录不能相互覆盖；请另选独立输出目录。')
+        raise UserError('Game, output and project source directories must not overlap; choose an independent output directory.')
     parent = next((p for p in (dest, *dest.parents) if p.exists()), None)
     if parent is None or not parent.is_dir() or not os.access(parent, os.W_OK | os.X_OK):
-        raise UserError('输出目录（或其上级）不可写。')
+        raise UserError('The output directory (or its parent) is not writable.')
     key = hashlib.sha256((os.path.normcase(str(source)) + '\0' + asset_platform).encode()).hexdigest()[:12]
     project = dest / f'aniimo-{asset_platform}-{key}'
     if project.resolve() != project:
-        raise UserError('项目路径不可指向符号链接或其他目录。')
+        raise UserError('The project path cannot point to a symbolic link or another directory.')
     return source, dest, asset_platform, project, shutil.disk_usage(parent).free
 
 
@@ -78,16 +78,16 @@ def job_config(body):
     source, dest, plat, project, _ = locations(body)
     pipeline = body.get('pipeline')
     if pipeline not in PIPELINES:
-        raise UserError('未知的处理流程。')
+        raise UserError('Unknown processing workflow.')
     ids = body.get('characters', [])
     if not isinstance(ids, list) or len(ids) > 2000 or not all(isinstance(i, str) and re.fullmatch(r'[0-9]{5}(?:[0-9]{2})?', i) for i in ids):
-        raise UserError('角色编号需为 5 位或 7 位数字。')
+        raise UserError('Character IDs must contain five or seven digits.')
     jobs = body.get('jobs', 1 if MOBILE else 2)
     if type(jobs) is not int or not 1 <= jobs <= (2 if MOBILE else 16):
-        raise UserError('并发数量超出本机支持范围。')
+        raise UserError('Worker count is outside the range supported by this machine.')
     opts = body.get('options', {})
     if not isinstance(opts, dict):
-        raise UserError('options 需要是 JSON 对象。')
+        raise UserError('options must be a JSON object.')
     for k, v in opts.items():
         if k in BOOLEANS and type(v) is bool:
             continue
@@ -99,11 +99,11 @@ def job_config(body):
             continue
         if k in FLOATS and type(v) in (int, float) and FLOATS[k][0] <= v <= FLOATS[k][1]:
             continue
-        raise UserError(f'参数无效或不支持：{k}')
+        raise UserError(f'Invalid or unsupported option: {k}')
     if pipeline not in LEGACY and opts.get('root_motion') == 'all':
-        raise UserError('彻底清除根运动仅适用于传统 GLB/FBX 导出。')
+        raise UserError('Removing all root motion is only available for traditional GLB/FBX exports.')
     if pipeline == 'assets' and opts.get('asset_mode') == 'find' and not opts.get('keyword', '').strip():
-        raise UserError('搜索模式需要关键字。')
+        raise UserError('Search mode requires a keyword.')
     return dict(input_dir=str(source), output_dir=str(dest), asset_platform=plat,
                 pipeline=pipeline, characters=list(dict.fromkeys(ids)), jobs=jobs, options=opts), project
 
@@ -113,7 +113,7 @@ def detect_blender(explicit=None):
         p = path_value(explicit, 'Blender')
         if p.is_file() and os.access(p, os.X_OK):
             return str(p)
-        raise UserError('指定的 Blender 程序不可执行。')
+        raise UserError('The specified Blender executable is not runnable.')
     found = shutil.which('blender')
     if found:
         return str(Path(found).resolve())
