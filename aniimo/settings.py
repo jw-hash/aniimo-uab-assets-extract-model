@@ -139,4 +139,4 @@ def dependencies():
 def environment(blender, roots, version):
     return dict(platform='Android / Termux' if MOBILE else platform.system(), python=platform.python_version(),
                 blender=blender, dependencies=dependencies(), roots=[str(p) for p in roots], mobile=MOBILE, version=version,
-                defaults={'input_dir': '', 'output_dir': str(Path.home() / 'AniimoExports')})
+                defaults={'input_dir': '', 'output_dir': ''})

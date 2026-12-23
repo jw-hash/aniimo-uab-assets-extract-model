@@ -76,7 +76,6 @@ async function refreshEnv(useDefaults = false) {
       : "浏览只显示服务端可访问的目录，不会上传浏览器所在设备上的文件。Android 上需手动指定本机服务有权限读取的客户端目录。";
     if (useDefaults) {
       if (!$("input-dir").value && !env.mobile && env.defaults?.input_dir) $("input-dir").value = env.defaults.input_dir;
-      if (!$("output-dir").value && env.defaults?.output_dir) $("output-dir").value = env.defaults.output_dir;
     }
   }, error => {
     setConnection("环境检测失败", "error");
