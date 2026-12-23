@@ -122,13 +122,20 @@ def load_index(cache, source, platform, sniff):
 
 
 def export(project, cache, index, jobs, filters):
+    from .motion_sources import motion_group_ids
     from .slots import scan_renderers, write_slots
     from .unitypy_branch import all_rows, export_kind, group
 
     rows = list(all_rows(index))
+    motion_groups = set().union(*(motion_group_ids(g) for g in filters)) if filters else set()
 
     def selected(row):
-        return row[-1] and (not filters or group(row[4], row[5]) in filters)
+        if not row[-1]:
+            return False
+        if not filters:
+            return True
+        g = group(row[4], row[5])
+        return g in (motion_groups if row[1] == 'clips' else filters)
 
     chosen = [row for row in rows if selected(row)]
     if filters:
@@ -147,6 +154,11 @@ def export(project, cache, index, jobs, filters):
     write_slots(cache, candidates, materials)
     for kind in ("avatars", "clips"):
         export_kind(project, cache, kind, (row for row in chosen if row[1] == kind), jobs)
+    if filters:
+        exported_clips = read(cache / "clips.json")
+        borrowed_groups = sorted({group(row[4], row[5]) for row in chosen if row[1] == "clips"} - set(filters))
+        print("Selected motion export:", len(exported_clips), "clips;",
+              ("parent/NPC groups: " + ", ".join(borrowed_groups)) if borrowed_groups else "own groups only", flush=True)
     references = {tex for row in materials.values() for tex in row[4].values()}
     textures = export_kind(project, cache, "textures", (row for row in rows if row[1] == "textures"
                            and (selected(row) or uid(row[2], row[3]) in references)), jobs)

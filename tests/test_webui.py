@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from aniimo.jobs import Jobs, commands
 from aniimo.engine_runner import ENGINES, ROOT as ENGINE_ROOT, command_from_env
 from aniimo.pipeline.pipeline_paths import output_paths
+from aniimo.pipeline.motion_sources import motion_group_ids
 from aniimo.server import Server
 from aniimo.settings import UserError, job_config
 
@@ -50,7 +51,15 @@ class WorkbenchTest(unittest.TestCase):
         with patch.dict('os.environ', {'ANIIMO_OUTPUT': str(project)}):
             base, final = output_paths()
         self.assertEqual(base.relative_to(project).as_posix(), 'V5/.work/base/Blender')
-        self.assertEqual(final.relative_to(project).as_posix(), 'V5/NLA120_MirrorX')
+        self.assertEqual(final.relative_to(project).as_posix(), 'V5/NLA120')
+        self.assertTrue((Path(__file__).resolve().parent.parent / 'aniimo/pipeline/orientation.py').is_file())
+        self.assertFalse((Path(__file__).resolve().parent.parent / 'aniimo/pipeline/mirror_x.py').exists())
+
+    def test_derived_character_exports_parent_and_npc_motion_sources(self):
+        self.assertEqual(motion_group_ids('1059403'), {'1059403', '10594'})
+        self.assertEqual(motion_group_ids('1001201'), {'1001201', '10012'})
+        self.assertEqual(motion_group_ids('10784'), {'10784', '10783'})
+        self.assertEqual(motion_group_ids('10371'), {'10371'})
 
     def test_interface_has_complete_localisation_dictionary(self):
         static = Path(__file__).resolve().parent.parent / 'aniimo/static'

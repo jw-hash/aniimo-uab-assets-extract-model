@@ -4,7 +4,6 @@ import bpy,sys,traceback
 from pathlib import Path
 import numpy as np
 sys.path.insert(0,str(Path(__file__).resolve().parent));sys.dont_write_bytecode=True
-import mirror_x
 from pipeline_paths import atomic_blend,blend_ids,output_paths,read_json,root_motion,select,selection_parser,write_json
 def retime(a,factor):
  start,end=map(float,a.frame_range);a['source_seconds']=(end-start)*factor/120
@@ -46,7 +45,8 @@ def bind(arm):
  return rows
 def check(arm,rows,mode,sample=False):
  s=bpy.context.scene;ad=arm.animation_data;assert len(rows)==len(bpy.data.actions)
- assert s.render.fps==120 and s.render.fps_base==1 and s['root_motion']==mode and arm['unity_root_motion']==mode and s['mirror_x']
+ assert s.render.fps==120 and s.render.fps_base==1 and s['root_motion']==mode and arm['unity_root_motion']==mode
+ assert s['game_x_axis']=='original' and 0 <= s['orientation_skin_error'] <= .002
  assert s.frame_start==1 and s['Parmon action count']==len(rows)
  assert all(i.packed_file for i in bpy.data.images if i.source=='FILE')
  if not rows:
@@ -91,7 +91,9 @@ def main():
    arm=bpy.data.objects[scene['Parmon main armature']];name=arm.name
    if scene['Parmon']!=g or scene['root_motion']!=mode:
     raise ValueError(f'Base file does not match Parmon {g} / PARMON_ROOT={mode}; reassemble it')
-   mirror_x.test_bake();rows=bind(arm)
+   if scene.get('game_x_axis')!='original':
+    raise ValueError(f'Base file for {g} uses the retired orientation path; reassemble it')
+   rows=bind(arm)
    assert len(rows)==arm['unity_actions']
    bpy.context.preferences.filepaths.save_version=0
    tested=0
@@ -100,7 +102,7 @@ def main():
     bpy.ops.wm.open_mainfile(filepath=str(path),load_ui=True)
     tested=check(bpy.data.objects[name],rows,mode,args.sample)
    atomic_blend(file,lambda p:bpy.ops.wm.save_as_mainfile(filepath=str(p),compress=True,relative_remap=False),validate)
-   write_json(log,dict(version=54,mirror_error=bpy.context.scene['mirror_skin_error'],fps=120,root_motion=mode,
+   write_json(log,dict(version=60,orientation_error=bpy.context.scene['orientation_skin_error'],fps=120,root_motion=mode,
                        id=g,armature=name,size=file.stat().st_size,blend_mtime_ns=file.stat().st_mtime_ns,tested=tested,clips=rows))
    if args.render:render(file)
    print('OK',g,len(rows),tested,flush=True)

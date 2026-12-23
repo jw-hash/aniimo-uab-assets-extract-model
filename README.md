@@ -35,7 +35,8 @@
 - **Live log on the right.** On desktop the log stays docked on the right. Drag its left edge (or use the arrow keys / Home) to resize it, or collapse it. On phones, **任务与日志** (*Tasks and logs*) opens a full-screen drawer. Entries include time, stage, severity, elapsed time, real tool output and errors. Auto-scroll can be paused and the complete log downloaded.
 - **Characters and presets.** Load the bundled character illustrations before a scan, or the real mesh/animation index after scanning. Search or batch-select IDs, choose the asset platform and workflow, and adjust workers, LOD, variants, parts, animation regex, root motion and fur options.
 - **Persistent tasks.** SQLite stores the queue and log events. Refresh resumes the view; SSE event streams resume from their last sequence number; running child process groups can be cancelled; tasks interrupted by a service restart can be retried.
-- **Preserved root motion by default.** The default is `--root-motion keep`; `xz` is available to remove horizontal travel. Blender output keeps bone-axis compensation, PlatformData materials, transparent hair-card masking, Shell Fur, blend shapes, 120 fps independent NLA tracks (each starting at frame 1), and the X-axis mirror correction.
+- **Preserved root motion by default.** The default is `--root-motion keep`; `xz` is available to remove horizontal travel. Blender output keeps bone-axis compensation, PlatformData materials, transparent hair-card masking, Shell Fur, blend shapes, 120 fps independent NLA tracks (each starting at frame 1), and the original game-facing X direction. The coordinate orientation is applied once while assembling each model; the NLA stage no longer reopens and reflects completed projects.
+- **Derived characters export their animation sources.** When scanning/exporting only a seven-digit variant ID (for example `1059403`), export also keeps the matching five-digit parent clips (`10594`). The NPC-linked `10781`/`10784` set includes `10783`. Character selection therefore no longer turns borrowed animations into an empty NLA project.
 
 ## Requirements
 
@@ -205,12 +206,12 @@ cache/                         Resource indexes, character table, material refer
 Textures/                     Extracted textures for references that decoded successfully
 PlatformFix/                  PlatformData archive and mappings
 *.zip                         UnityPy resource shards
-V5/NLA120_MirrorX/            Final mirrored 120 fps projects with independent NLA tracks and reports
+V5/NLA120/                    Final game-oriented 120 fps projects with independent NLA tracks and reports
 V5/.work/base/Blender/        Hidden incremental-build cache; not a second deliverable or downloadable result
 .tmp/                         Per-job temporary directory; not exposed for download
 ```
 
-Every scan index, cache and temporary file belongs in the output project; the input directory is read-only. To move a project to another computer, select the new project path and install the dependencies there. Missing tools are rejected before a Blender job starts. It is not necessary to keep or export `V5/.work` as a separate result: it only enables incremental reuse, while `V5/NLA120_MirrorX` is the final output. Already generated old directories are not deleted automatically.
+Every scan index, cache and temporary file belongs in the output project; the input directory is read-only. To move a project to another computer, select the new project path and install the dependencies there. Missing tools are rejected before a Blender job starts. It is not necessary to keep or export `V5/.work` as a separate result: it only enables incremental reuse, while `V5/NLA120` is the final output. Already generated old directories, including legacy `NLA120_MirrorX`, are not deleted automatically.
 
 Task state lives under `--state-dir`. Cancelling terminates the running child process group. A service restart marks unfinished tasks as interrupted, and retrying resumes with the selected workflow. SSE events have sequence numbers, so reconnect can skip already received lines. The UI retains a bounded number of log lines; the full log can be downloaded. Result downloads exclude caches, base projects, hidden temporary files, symbolic links and directory traversal.
 
@@ -222,7 +223,7 @@ The repository records these concrete checks:
 
 - Python unit tests cover directory nesting, path and option validation, browse boundaries, cross-site rejection, launch-token authentication, queuing, event cursors and interruption recovery. They also assert that intermediates live under the hidden `.work` path.
 - On Windows, a small real fixture of **47 bundles** was scanned through UnityPy and incrementally rescanned. A WebUI task completed scan → export → PlatformData resolution. Selecting character `10011` yielded a cache with 10 meshes, 158 materials, one Avatar, 129 source clips and four textures. This is a subset extracted from the fixture, not the full game library.
-- A fresh extraction cache was built into `10011` through the WebUI. Reopening the result verified **123 independent NLA tracks**, 120 fps, every track starting at frame 1, and a maximum mirrored-skin error of approximately `4.17e-7`. After relocating the private intermediate cache, another rebuild still verified all 123 tracks; the downloaded `.blend` matched the size reported by the results API. Cancelling a traditional asset search was followed by confirmation that the child process exited.
+- A fresh extraction cache was built into `10011` through the WebUI. Reopening the result verified **123 independent NLA tracks**, 120 fps, every track starting at frame 1. The direct game-orientation path was verified on `1059403`: selective export recovered the 105 parent-source clips, assembly produced 98 actions, all 98 tracks passed frame sampling, the local mesh coordinates matched the previously corrected orientation exactly, and a Walk track changed evaluated vertices by about 1.50 scene units. Cancelling a traditional asset search was followed by confirmation that the child process exited.
 - A real browser completed the desktop 1440 px and mobile 390 px checks of the right-hand live log, mobile drawer, path preflight, node collapse, results list and API loading. Node dragging was checked against pointer displacement on consecutive drags and double-click reset. The configured CI matrix covers Windows, Linux and macOS with Python 3.11 and 3.13; consult the Actions page for the result of the latest commit.
 
 **Not verified:** complete extraction of real Android client resources, every ASTC/ETC2 texture variant, a complete Termux dependency installation on a physical Android device, starting Blender on macOS, or every option combination in v4.4/v4.5. No Blender output is fabricated when Blender is absent. This is an extendable local tool and does not promise that every game version, device or asset part behaves identically.
@@ -252,7 +253,7 @@ aniimo/
     platform_scan.py, v4_platform.py, resolve_v5.py
     assemble_v5_aligned.py       Base Blender project assembly
     rigmotion.py, rigmotion_v5.py, motion_sources.py, fix_coat.py
-    mirror_x.py                  X-axis correction in mesh, rig and animation data
+    orientation.py               One-pass game-facing X orientation during assembly
     shellfur.py                  Hair cards, materials and geometry nodes
     tracks120_aligned.py         120 fps independent NLA, replay and sampling checks
     index120_aligned.py          Final project and action catalog indexes

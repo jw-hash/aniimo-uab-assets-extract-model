@@ -1,4 +1,4 @@
-"""Index the generated mirrored Blender projects. No source cache is needed."""
+"""Index the generated game-oriented Blender projects. No source cache is needed."""
 
 import csv
 import html
@@ -18,10 +18,10 @@ def project(dest, g):
         raise ValueError(f'{file.name}: no validated project index')
     report = read_json(path)
     stats = file.stat()
-    if (report['id'] != g or report['version'] != 54 or report['fps'] != 120
+    if (report['id'] != g or report['version'] != 60 or report['fps'] != 120
             or report['size'] != stats.st_size or report['blend_mtime_ns'] != stats.st_mtime_ns
             or report['root_motion'] not in ('keep', 'xz')
-            or not 0 <= report['mirror_error'] <= .002):
+            or not 0 <= report['orientation_error'] <= .002):
         raise ValueError(f'{file.name}: project index is stale or invalid')
     actions, labels = set(), set()
     for action, first, last, curves, start, end, label in report['clips']:
@@ -43,7 +43,7 @@ PAGE = '''<!doctype html>
 a{color:#7de1cc}input{border:1px solid #456673;border-radius:6px;background:#1d3040;color:inherit;padding:12px;width:260px}
 summary{padding:10px 12px;background:#1c3241;margin-top:6px;border-radius:6px;cursor:pointer}
 td,th{text-align:left;padding:4px 14px}table{font-variant-numeric:tabular-nums;width:100%}tr:nth-child(even){background:#162934}</style>
-<small>ANIIMO / BLENDER 4.5 / NLA / MIRROR X</small>
+<small>ANIIMO / BLENDER 4.5 / NLA / GAME X</small>
 <h1>Parmon · 120 fps · Independent NLA tracks</h1><p>%%TOTAL%%</p>
 <p>Expand a character to inspect each clip's frame range, then click its ID to open the project. Before playback, mute the current track, enable the target track and return to frame 1.</p>
 <p><input type="search" placeholder="Search ID or action" id="search" aria-label="Search ID or action">　<a href="Actions.csv">Action list</a></p>
@@ -65,7 +65,7 @@ def main():
     _, dest = output_paths()
     ids = sorted(blend_ids(dest))
     if not ids:
-        raise SystemExit(f'No mirrored Parmon projects found in {dest}')
+        raise SystemExit(f'No game-oriented Parmon projects found in {dest}')
     projects = [project(dest, g) for g in ids]
     totals = dict(files=len(ids), animated=0, actions=0, sampled=0, bytes=0, frames=0)
     details, no_clips, not_sampled = [], [], []

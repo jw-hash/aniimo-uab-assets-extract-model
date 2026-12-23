@@ -217,7 +217,7 @@ class Handler(BaseHTTPRequestHandler):
                     break
             if len(files) >= 4000:
                 break
-        for log in sorted((project / 'V5/NLA120_MirrorX/reports').glob('*.json')):
+        for log in sorted((project / 'V5/NLA120/reports').glob('*.json')):
             if not inside(log.resolve(), project):
                 continue
             try:

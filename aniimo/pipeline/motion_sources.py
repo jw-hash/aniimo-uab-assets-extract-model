@@ -6,6 +6,17 @@ import zlib
 import numpy as np
 
 
+def motion_group_ids(g):
+    """Character groups whose exported clips can be used by a selected skin."""
+    g = str(g)
+    groups = {g}
+    if re.fullmatch(r'\d{7}', g):
+        groups.add(g[:-2])
+    if g in ('10781', '10784'):
+        groups.add('10783')
+    return groups
+
+
 def _unpack(v):
     return v.get('data', v)
 

@@ -13,7 +13,7 @@ The former short, version-prefixed filenames and their duplicate `.txt` usage no
 | `export_shellfur_models.py` | v4.4 | PBR texture reconstruction, hair cards and Blender Shell Fur geometry nodes. | GLB and optionally Blender/FBX outputs |
 | `export_optimized_models.py` | v4.5 | Faster cached export with PBR texture handling and optional optimized Blender packaging. | GLB, skeleton/variant/material metadata; optional Blender/FBX |
 
-`aniimo/pipeline/extract.py` and the `aniimo/pipeline/*_aligned.py` modules are the default v5 implementation: scan, export, PlatformData materials, mirrored models, 120 fps per-clip NLA tracks and verification. They are documented in the main [English README](../README.md) and [Chinese README](../README.zh-CN.md).
+`aniimo/pipeline/extract.py` and the `aniimo/pipeline/*_aligned.py` modules are the default v5 implementation: scan, export, PlatformData materials, game-facing models oriented once during assembly, 120 fps per-clip NLA tracks and verification. They are documented in the main [English README](../README.md) and [Chinese README](../README.zh-CN.md).
 
 ## Quick examples
 
@@ -62,13 +62,13 @@ python -B export_optimized_models.py .\CacheBundleFiles -c Parmon_10011 -o .\out
 python -B export_optimized_models.py .\CacheBundleFiles -c Parmon_10011 -o .\out --fbx --fast-png
 ```
 
-This engine targets fast repeated batch conversions: scan caches, texture deduplication, PBR material reconstruction and optional compressed Blender files. It does not generate the newer v5 NLA layout or X-axis correction; use `python -B -m aniimo.pipeline.extract ...` / the WebUI `all` workflow for those.
+This engine targets fast repeated batch conversions: scan caches, texture deduplication, PBR material reconstruction and optional compressed Blender files. It does not generate the newer v5 NLA layout or the assembly-time game-axis orientation; use `python -B -m aniimo.pipeline.extract ...` / the WebUI `all` workflow for those.
 
 ## Shared behavior and safety
 
 - **Input separation.** Input paths are treated as read-only. Caches, temporary files and outputs are placed under the selected output directory. Keep outputs outside the game and source directories.
 - **Cross-platform command lines.** Scripts use `pathlib` and accept normal Windows, macOS, Linux or Termux paths. Quote paths containing spaces or non-ASCII characters according to your shell. Automated setup and platform notes are in the main README.
-- **Version differences are intentional.** The v5 pipeline named above is the recommended path for corrected bone axes, transparent hair cards, PlatformData resolution, 120 fps independent NLA and verified mirrored Blender projects. The four standalone engines retain the broader original conversion and cooking options; they are not drop-in replacements for each other's outputs.
+- **Version differences are intentional.** The v5 pipeline named above is the recommended path for corrected bone axes, original-game-facing X orientation, transparent hair cards, PlatformData resolution, 120 fps independent NLA and verified Blender projects. The four standalone engines retain the broader original conversion and cooking options; they are not drop-in replacements for each other's outputs.
 - **No network service.** These engines are local CLIs. There is no upload, account login or telemetry.
 - **Dependencies.** Generic extraction and export use `UnityPy`, `NumPy` and `Pillow`; FBX conversion or Blender cooking needs Blender 4.5 LTS. `orjson` is optional for the v5 pipeline.
 

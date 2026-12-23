@@ -4,7 +4,7 @@ from pathlib import Path
 import bpy,numpy as np
 from mathutils import Vector
 sys.path.insert(0,str(Path(__file__).resolve().parent));sys.dont_write_bytecode=True
-import shellfur,rigmotion_v5 as rigmotion,fix_coat,motion_sources
+import shellfur,rigmotion_v5 as rigmotion,fix_coat,motion_sources,orientation
 from pipeline_paths import atomic_blend,cache_root,output_paths,read_json,root_motion as get_root_motion,select,selection_parser,valid_id
 
 files={};data={};groups={}
@@ -131,11 +131,13 @@ def build(g):
   if mat.get('m_Shader',{}).get('m_PathID')==494895772932496243 and '_BaseMap' in tex:
    material=obj.data.materials[0];nt=material.node_tree;bs=next(n for n in nt.nodes if n.type=='BSDF_PRINCIPLED');base=next(n for n in nt.nodes if n.label=='_BaseMap');uv=nt.nodes.new('ShaderNodeUVMap');uv.uv_map='UVMap';uv.location=(-2060,1020);nt.links.new(uv.outputs[0],base.inputs[0]);cut=nt.nodes.new('ShaderNodeMath');cut.operation='GREATER_THAN';cut.label='Unity • hair card alpha';cut.location=(420,850);cut.inputs[1].default_value=max(0.,min(.9999,f.get('_AlphaCutoff',.5)-.0001));nt.links.new(base.outputs['Alpha'],cut.inputs[0]);nt.links.new(cut.outputs[0],bs.inputs['Alpha']);obj['Hair card']=True;stat['cards']=stat.get('cards',0)+1
   stat['parts'].append([obj.name,mat.get('m_Name'),sorted(tex),fur]);
+ orientation.convert_and_check();stat['orientation_error']=scene['orientation_skin_error'];bpy.context.view_layer.update()
+ bounds=[v for item in meshes if not item[0].hide_render for v in item[0].bound_box]
  coords=np.asarray(bounds or [v for item in meshes for v in item[0].bound_box]);r=max(.1,float(np.ptp(coords,axis=0).max()));center=Vector((coords.min(axis=0)+coords.max(axis=0))*.5);light(scene,center,r);scene['Unity']='2022.3.62f1';scene['Parmon']=g;scene.frame_set(1);bpy.context.view_layer.update();hero=next((x[0] for x in meshes if any(m.type=='NODES' for m in x[0].modifiers)),meshes[0][0]);bpy.context.view_layer.objects.active=hero;hero.select_set(True)
  if stat['fur']:
   fix_coat.refine(bpy.data.node_groups['Aniimo • Shell Fur']);bpy.context.view_layer.update();stat['coat_version']=2
  evaluated=hero.evaluated_get(bpy.context.evaluated_depsgraph_get()).data;stat['hero_verts']=[len(hero.data.vertices),len(evaluated.vertices)];stat['depth']='aniimo_shell_depth' in evaluated.attributes
- scene['branch']='v5.3';scene['root_motion']=root_motion;scene['Parmon main armature']=arm.name;scene['Aniimo assembly cache']=str(root);arm.data.display_type='OCTAHEDRAL';bpy.context.view_layer.objects.active=arm;arm.select_set(True);hero.select_set(False)
+ scene['branch']='v5.5';scene['root_motion']=root_motion;scene['Parmon main armature']=arm.name;scene['Aniimo assembly cache']=str(root);arm.data.display_type='OCTAHEDRAL';bpy.context.view_layer.objects.active=arm;arm.select_set(True);hero.select_set(False)
  bpy.ops.file.pack_all();file=out/('Parmon_'+g+'.blend')
  atomic_blend(file,lambda p:bpy.ops.wm.save_as_mainfile(filepath=str(p),compress=True,relative_remap=False))
  print('RESULT',g,stat['actions'],stat['fur'],stat['hero_verts'],round(time.time()-t,2),flush=True)
@@ -149,7 +151,8 @@ def reuse_base(g, stamp):
   return False
  scene=bpy.context.scene
  return (scene.get('Parmon')==g and scene.get('root_motion')==root_motion
-         and scene.get('Aniimo assembly cache')==str(root) and not scene.get('mirror_x')
+         and scene.get('Aniimo assembly cache')==str(root) and scene.get('game_x_axis')=='original'
+         and 0 <= scene.get('orientation_skin_error',1) <= .002
          and scene.get('Parmon main armature','') in bpy.data.objects)
 
 def render_base(g):
@@ -166,7 +169,7 @@ def main():
  ids=select(parser,args.selection,(g for g in groups['meshes'] if valid_id(g) and groups['meshes'][g]))
  out.mkdir(exist_ok=True,parents=True)
  stamp=max(p.stat().st_mtime_ns for p in [
-  *(HERE/name for name in ('assemble_v5_aligned.py','rigmotion_v5.py','rigmotion.py','shellfur.py',
+  *(HERE/name for name in ('assemble_v5_aligned.py','orientation.py','rigmotion_v5.py','rigmotion.py','shellfur.py',
                            'fix_coat.py','motion_sources.py','pipeline_paths.py')),
   *(C/(name+'.json') for name in (*data,'v5slots','layers')),
   *((C/'slots.json',) if (C/'slots.json').is_file() else ()),*root.glob('*.zip')]) if args.reuse else 0
