@@ -1,36 +1,53 @@
-# Aniimo 资源工作台 · UAB / Parmon WebUI
+# Aniimo Asset Workbench · UAB / Parmon WebUI
+
+[English](README.md) · [简体中文](README.zh-CN.md)
 
 [![WebUI tests](https://github.com/jw-hash/aniimo-uab-assets-extract-model/actions/workflows/webui.yml/badge.svg)](https://github.com/jw-hash/aniimo-uab-assets-extract-model/actions/workflows/webui.yml)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](#quick-start)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-**Aniimo Asset Workbench** 把 UnityPy 资源扫描、GLB/FBX 导出和 Blender Parmon 构建器接入一个本机运行的浏览器界面。选择游戏目录、游戏目录外的输出目录和角色，提交任务，在右侧实时查看详细日志与结果。
+**Aniimo Asset Workbench** brings UnityPy resource scanning, GLB/FBX export and Blender Parmon builders into one browser interface running on your own computer. Choose a game directory, an output directory outside the game, and characters; submit a job; then follow the detailed log on the right and inspect the results.
 
 > [!IMPORTANT]
-> 只处理你有权访问和使用的资源副本；仓库不包含游戏资源、模型、贴图、缓存或密钥。程序不绕过权限、不修改游戏目录、不提供公网服务。Android 客户端和桌面端的支持程度见[验证与限制](#验证与限制)。
+> Use only resource copies that you are authorised to access and use. This repository contains no game models, textures, caches or keys. It does not bypass directory permissions, modify the game directory, or expose a public-network server. See [Verification and limitations](#verification-and-limitations) for the tested scope, especially for Android resources and Termux.
 
-![桌面端：节点画布、任务与右侧实时日志](docs/screenshots/desktop.png)
+![Desktop workbench with node canvas and live log on the right](docs/screenshots/desktop.png)
 
-<p align="center"><img src="docs/screenshots/mobile.png" width="31%" alt="移动端：纵向节点"> <img src="docs/screenshots/mobile-log.png" width="31%" alt="移动端：日志抽屉"></p>
+<p align="center"><img src="docs/screenshots/mobile.png" width="31%" alt="Mobile layout with vertically stacked nodes"> <img src="docs/screenshots/mobile-log.png" width="31%" alt="Mobile task and log drawer"></p>
 
-## 功能
+## Contents
 
-- **ComfyUI 风格工作区**：暗色点阵背景、彩色端口和依赖线的节点卡片；桌面可折叠、拖动节点，双击标题复位。窄屏自动变为纵向步骤卡，不要求横向拖动。
-- **独立输入/输出**：分别填写路径、浏览服务端本机目录、检查权限与空间；“自动识别资源”支持 `.uab`、`.bundle` 和带 UnityFS/UnityWeb/UnityRaw 头的文件。
-- **右侧实时日志**：桌面常驻右侧，可拖动左边缘或方向键调宽，支持折叠。手机通过底部“任务与日志”打开全屏滑出层。日志包含时间、阶段、级别、耗时、真实工具输出和错误，支持暂停滚动、下载完整日志。
-- **人物与预设**：读取图鉴或扫描索引、搜索和批量选择编号、选择平台和流程，调整并发、LOD、变体、部件、正则动画筛选、根运动和毛发高级参数。
-- **持久任务**：SQLite 保存队列和日志事件；刷新后恢复，SSE 断线续传，取消运行中子进程，重启后显示“已中断”并允许重试。
-- **默认保留根运动**：`--root-motion keep`；可选 `xz` 清除水平位移。Blender 输出版保留骨轴补偿、PlatformData 材质、毛片裁切、Shell Fur、表情、120 fps 独立 NLA（每条从第 1 帧开始）及 X 轴镜像修正。
+- [Features](#features)
+- [Requirements](#requirements)
+- [Quick start](#quick-start)
+- [Android resources and Termux](#android-resources-and-termux)
+- [Workflows and operation](#workflows-and-operation)
+- [Options and legacy CLI](#options-and-legacy-cli)
+- [Outputs, recovery and security](#outputs-recovery-and-security)
+- [Verification and limitations](#verification-and-limitations)
+- [Project structure](#project-structure)
 
-## 环境要求
+## Features
 
-Python **3.11+**；扫描/导出需要 `UnityPy`、`NumPy`、`Pillow`，`orjson` 可选且有标准库回退。**Blender 4.5 LTS** 仅用于需要 Blender 的流程；未安装时仍可扫描、查看资源、导出传统资产和查看结果，但不提供无法执行的 Blender 步骤。浏览器为现代 Chrome、Edge、Firefox 或 Safari；前端完全本地加载，不需要 Node.js、Docker 或 CDN。
+- **ComfyUI-inspired workspace.** A dark dotted canvas with colour-coded ports, dependency lines and node cards. Desktop nodes can be collapsed and dragged; double-click a header to reset its position. Narrow screens switch to a single-column sequence of step cards, so the workflow does not require horizontal panning.
+- **Independent input and output paths.** Enter each path, browse directories visible to the local service, and check permissions and free space. Sniffing recognises `.uab`, `.bundle`, and files beginning with UnityFS, UnityWeb or UnityRaw headers. Both fields start empty and are never prefilled with a local username.
+- **Live log on the right.** On desktop the log stays docked on the right. Drag its left edge (or use the arrow keys / Home) to resize it, or collapse it. On phones, **任务与日志** (*Tasks and logs*) opens a full-screen drawer. Entries include time, stage, severity, elapsed time, real tool output and errors. Auto-scroll can be paused and the complete log downloaded.
+- **Characters and presets.** Load the bundled character illustrations before a scan, or the real mesh/animation index after scanning. Search or batch-select IDs, choose the asset platform and workflow, and adjust workers, LOD, variants, parts, animation regex, root motion and fur options.
+- **Persistent tasks.** SQLite stores the queue and log events. Refresh resumes the view; SSE event streams resume from their last sequence number; running child process groups can be cancelled; tasks interrupted by a service restart can be retried.
+- **Preserved root motion by default.** The default is `--root-motion keep`; `xz` is available to remove horizontal travel. Blender output keeps bone-axis compensation, PlatformData materials, transparent hair-card masking, Shell Fur, blend shapes, 120 fps independent NLA tracks (each starting at frame 1), and the X-axis mirror correction.
+
+## Requirements
+
+- **Python 3.11 or newer.**
+- Scanning and extraction need `UnityPy`, `NumPy` and `Pillow`. Install [requirements.txt](requirements.txt) inside a virtual environment. `orjson` is an optional accelerator; the pipeline falls back to the standard-library JSON implementation.
+- **Blender 4.5 LTS** is needed only for workflows that build Blender projects. Without Blender you can still scan, inspect assets, run traditional asset exports and read results; the UI refuses or reports Blender-dependent steps instead of pretending they ran.
+- A current browser: Chrome, Edge, Firefox or Safari. The HTML, CSS and JavaScript are served locally. No Node.js, Docker or CDN is required at runtime.
 
 ## Quick start
 
-在克隆后的仓库根目录执行，下一步的虚拟环境能隔离项目依赖：
+Run the following from the root of the cloned repository. A virtual environment keeps the project dependencies separate from your system Python.
 
-### Windows PowerShell
+### Windows (PowerShell)
 
 ```powershell
 git clone https://github.com/jw-hash/aniimo-uab-assets-extract-model.git
@@ -40,7 +57,7 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe webui.py
 ```
 
-也可以运行 `start.cmd`，它优先使用 `.venv\Scripts\python.exe`。Blender 默认在 PATH 或 `C:\Program Files\Blender Foundation` 下自动寻找，可用 `--blender "C:\path\blender.exe"` 指定。
+`start.cmd` also works; it prefers `.venv\Scripts\python.exe`. Blender is detected from `PATH` or the default `C:\Program Files\Blender Foundation` location. You can specify it explicitly with `--blender "C:\path\blender.exe"`.
 
 ### Linux
 
@@ -62,20 +79,38 @@ python3 -m venv .venv
 ./start.sh --open
 ```
 
-打开终端打印的地址，默认 **<http://127.0.0.1:8765/>**。端口被占用时用 `--port 0` 让系统分配空闲端口，终端和浏览器地址保持一致。`--allow-root` 增加目录浏览器的可见根；在路径框输入绝对路径不要求加入浏览根。`--state-dir` 自定义任务数据库目录，默认 `~/.aniimo-webui`。服务只绑定回环地址，没有远程公开选项；如需远程访问请自行采用安全端口转发，不要暴露到公网。
+Blender is detected from `PATH` and `/Applications/Blender.app`. Install Blender 4.5 LTS from the official package if you want Blender output. Downloading dependencies the first time requires network access; normal operation and asset processing do not upload your resources to an external service.
 
-## Android 客户端与 Termux
+Open the address printed by the server. The default is **<http://127.0.0.1:8765/>**. If that port is occupied, pass `--port 0` and the operating system will select an available port; use the address printed in the terminal.
 
-**资源平台**与**运行平台**是两个独立概念。Windows、Linux、macOS 的 WebUI 都可以扫描可读的 Android 客户端资源副本；Termux 则可直接在手机本机启动网页服务。
+| Start-up option | Meaning |
+|---|---|
+| `--port 8765` | Loopback port; `0` asks the OS for a free port |
+| `--blender /path/to/blender` | Explicit Blender executable (`.exe` on Windows) |
+| `--allow-root /path` | Add a root to the server directory browser; repeatable. Typing an absolute path does not require this option |
+| `--state-dir /path` | Queue database, lock and recovery state; default `~/.aniimo-webui` |
+| `--open` | Open the desktop browser automatically; not used on Termux or headless systems |
 
-### 指定 Android 客户端目录
+The server binds only to `127.0.0.1`. There is no remote-listen option. If you need access from another device, use a carefully secured forwarding mechanism and do not expose this local management service to the public Internet.
 
-1. 在“游戏资源目录”输入实际可读的绝对目录，例如 `/data/data/<包名>/files/...` 或其子目录。`*` 不需要也不能填入，程序递归扫描你明确选择的目录；`termux-setup-storage` 后共享存储常见位置为 `~/storage/shared/...`。
-2. 只扫描所选目录，不预设包名、不自动枚举 `/data/data`，不复制无关文件，不写入输入目录。选择包含 Unity 资源的分层或扁平目录，并设置“资源平台”为 **Android** 或保留 **自动**。平台可选 Windows、Android、自动；缓存和输出按输入路径与平台标识隔离。
-3. **普通未 root 的 Termux 进程不能读取另一个 Android 应用的私有数据**。`termux-setup-storage` 只给共享存储权限；程序不会自动提权或绕过权限。若目录不可读，预检/日志会报访问错误；请使用你合法获得的可读副本，或在本来就有权限的环境运行。
-4. 安卓资源可能使用 ASTC、ETC2 等压缩贴图。UnityPy 能打开容器并不等于本机解码器能还原全部图像；失败资源会进入 `cache/*_errors.json`、`unresolved.json`，不能当作完整贴图成功。界面和管线对平台标记、无扩展名包、文件头识别、路径隔离有测试；**真实 Android 客户端全量兼容尚未实测**，不承诺所有游戏版本和贴图格式可用。
+## Android resources and Termux
 
-### 在 Termux 中启动
+The **asset platform** and the **machine running the UI** are independent concepts. A WebUI on Windows, Linux or macOS can scan an Android client resource copy that is readable on that machine. Termux runs the same browser interface on the phone itself.
+
+### Selecting the Android client directory
+
+The Android client stores its assets under `/data/data/<package>/...`. Enter the actual readable directory or one of its subdirectories in **游戏资源目录** (*Game resource directory*). For example:
+
+```text
+/data/data/<your.game.package>/files/...
+```
+
+1. Enter an absolute path, not a shell wildcard. `*` is neither required nor interpreted by the server. The scanner recursively walks the directory you explicitly chose. After `termux-setup-storage`, shared storage is usually visible at `~/storage/shared/...`.
+2. Only the selected directory is scanned. No package name is assumed, `/data/data` is not enumerated automatically, unrelated files are not copied, and nothing is written into the input directory. The directory may contain hierarchical or flat Unity assets. Set **资源平台** (*Asset platform*) to **Android**, or leave it at **自动** (*Auto*). Cache and output are isolated by input path and platform.
+3. **Ordinary, unrooted Termux processes cannot read another Android app's private data.** `termux-setup-storage` grants shared-storage access only. The program never elevates privileges or bypasses permissions. If access is denied, the preflight and log report the error; select a readable copy that you legally obtained, or run the service in an environment that already has access.
+4. Android resources may use ASTC, ETC2 or other compressed texture formats. UnityPy being able to open the container does not mean the local decoder can reconstruct every image. Failed conversions are recorded in `cache/*_errors.json` and `unresolved.json`; they are not reported as successful textures. Platform selection, extensionless bundles, header sniffing and path isolation are tested. **Full compatibility with real Android client resources has not been verified**, and no claim is made that every game version or texture format works.
+
+### Running the UI in Termux
 
 ```bash
 pkg update
@@ -84,54 +119,65 @@ git clone https://github.com/jw-hash/aniimo-uab-assets-extract-model.git
 cd aniimo-uab-assets-extract-model
 python -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
-termux-setup-storage   # 仅在需要读共享存储时执行并授权
+termux-setup-storage   # only when shared-storage access is required
 .venv/bin/python webui.py
 ```
 
-在手机浏览器打开 `http://127.0.0.1:8765/`。依赖的系统构建包随版本可能变化，按 pip 错误补齐。Termux 自动降低并发并显示手机布局；服务不会自动打开浏览器。Blender 通常没有 Termux 原生版本，此时可扫描、查找和提取可迁移的缓存/ZIP/贴图，再把项目目录交给桌面端有 Blender 4.5 的环境继续 `build`。不要把服务绑定到 `0.0.0.0` 规避 localhost 问题。
+Open `http://127.0.0.1:8765/` in the phone's browser. Native build requirements for the Python packages can change between versions; install whatever `pip` reports as missing. The server automatically lowers worker limits in Termux and presents the mobile layout. It does not open a browser automatically. Blender normally has no native Termux build, so use the phone for scanning and extract the portable `cache/`, ZIP shards and `Textures/` for a desktop machine with Blender 4.5 to finish with `build`. Do not bind the service to `0.0.0.0` to work around a localhost problem.
 
-## 工作流与操作
+## Workflows and operation
 
-1. 填写游戏资源目录和独立输出目录，点击“检查目录”。不能互相嵌套，也不能覆盖源码。未安装依赖时环境节点会显示缺失项。
-2. 填写输入和输出目录（两者首次打开均留空，不会预填当前用户路径），再选择 **处理场景**。尚未扫描时可直接点“读取角色”看内置图鉴；扫描完成后会读取当前项目的真实角色索引、网格及动作数量。可单选、清除或勾选可见角色。未选角色表示流程支持的全部角色，全量导出耗时较长，先选一个角色验证。
-3. 提交任务，右侧读取真实日志；刷新页面可继续查看。运行中可在任务面板取消；失败/中断后可重试。结果为最终 `.blend`、GLB/FBX/ZIP、角色和动作清单；下载链接有项目范围限制。
+1. Enter the game directory and an independent output directory, then click **检查目录** (*Check directories*). The directories cannot be nested inside one another, and output cannot overwrite the project source. The environment node lists missing dependencies.
+2. Both directory fields are blank on first load: existing paths are not prefilled. Choose a **处理场景** (*Processing scenario*). Before the first scan, **读取角色** (*Load characters*) can display bundled illustrations. After scanning, the same control reads the current project's real character index, mesh counts and animation counts. Select individual characters, clear selection, or select all visible entries. No selected character means all characters supported by the workflow. Full extraction is slow; start with one character for a smoke test.
+3. Submit the job and read the real stages in the right-hand log. Refresh the page and the selected task remains available. Cancel from the task panel while a job is running; retry failed or interrupted jobs. Results include final `.blend` files, GLB/FBX/ZIP assets, and character/animation lists. Download links are restricted to generated results in that project.
 
-| pipeline | 实际动作 |
+| Pipeline | Actual work |
 |---|---|
-| `scan` | 递归发现并将 Unity 资源写入索引、角色表 |
-| `export` | 扫描后导出所选角色/资产的缓存与贴图 |
-| `platform` | 扫描、导出、读取 PlatformData 并解析默认材质槽 |
-| `all` | 以上步骤加 Blender 装配、120 fps NLA、验证可选、目录索引 |
-| `build` | 使用已有匹配缓存装配 Blender 工程并建立 NLA/索引 |
-| `actions` | 复用已有基础工程或重新装配，生成 120 fps NLA 并索引 |
-| `verify` | 用 Blender 重新打开工程，逐轨隔离抽查首/中/末帧曲线 |
-| `catalog` | 从已有最终工程重建动作索引 |
-| `assets` | 通用资产提取：导出、列出或按关键词查找 |
-| `v4` / `v44` / `v45` | 传统 GLB/FBX 导出；v44 壳体毛发、v45 优化 Blend 等功能 |
+| `scan` | Recursively discover bundles and write Unity resource indexes and the character table |
+| `export` | Scan, then export caches and textures for the selected characters/assets |
+| `platform` | Scan and export, read PlatformData, and resolve default material slots |
+| `all` | The steps above plus Blender assembly, 120 fps NLA, optional verification and catalog indexes |
+| `build` | Assemble Blender projects from matching existing caches, then create NLA tracks and indexes |
+| `actions` | Reuse a valid base project or reassemble, generate 120 fps NLA tracks and update the index |
+| `verify` | Reopen the built project in Blender and isolate each track while sampling its first, middle and last frames |
+| `catalog` | Rebuild animation and character indexes from existing final projects |
+| `assets` | Generic asset extractor: export, list, or search by keyword |
+| `v4` / `v44` / `v45` | Traditional GLB/FBX exporters, including v4.4 shell fur and v4.5 optimised Blend options |
 
-第一次扫描自动建立索引；再次扫描按文件大小和修改时间增量复用，改变输入、平台或识别策略会自动隔离/失效。不要手动混用不同客户端版本的 ZIP 与旧缓存。项目有缓存但缺少某项中间产物时，先运行合适的阶段或选择 `all`，日志会指出失败阶段与退出代码。
+The first scan builds the index; later scans reuse entries incrementally by file size and modification time. Changing the input, platform or sniff setting isolates or invalidates incompatible state. Do not manually mix ZIP shards from different client versions with an old cache. If a project has caches but is missing an intermediate, run the proper stage first or choose `all`; the log identifies the failed stage and exit code.
 
-## 参数与旧版 CLI
+## Options and legacy CLI
 
-界面高级选项包括并发数、`clips` 正则、`fps`、`lod`、`variant`、`parts`、`anim_from`、`root_motion`、`sample`、`sniff`、`verify`、`skip_existing`、`fbx`、`no_anim`、`render`。通用资产可选择 `asset_mode=export/list/find`、`types`、`keyword`、`mesh_json`、`split`、`raw_fallback`、`unity_version`。传统 v44/v45 还接受 `blend`、`pack_textures`、`no_textures`、`all_char_textures`、`no_cache`、`fast_png`、`compress_blend`、`shell_fur`、`fbx_bake_fur`、`fur_layers`、`fur_viewport_layers`、`fur_length`、`fur_density`、`fur_taper`、`fur_cutoff`、`fur_gravity`、`fur_comb`、`fur_root_ao`、`fur_parts`、`fur_materials`、`fur_mask_channel`、`fur_f_channels`、`fur_f_preview`。v4 系列另有 `list_characters`、`list_variants`、`lod_hash`、`no_tos`、`no_guess`、`no_verify`、`root_motion_threshold`。默认值沿用原实现；显式选择优先。
+Advanced WebUI fields include workers, the `clips` regular expression, `fps`, `lod`, `variant`, `parts`, `anim_from`, `root_motion`, `sample`, `sniff`, `verify`, `skip_existing`, `fbx`, `no_anim` and `render`.
 
-`--tos-json`、`--names`、`--tex-dir`、任意本机文件及调试开关不开放给浏览器，需要时直接使用原 CLI。原命令行继续保留：
+For generic assets, `asset_mode` accepts `export`, `list` or `find`. Related options are `types`, `keyword`, `mesh_json`, `split`, `raw_fallback` and `unity_version`.
+
+The v4.4/v4.5 exporters additionally accept:
+
+- Output and cache: `blend`, `pack_textures`, `no_textures`, `all_char_textures`, `no_cache`, `fast_png`, `compress_blend`.
+- Shell fur: `shell_fur`, `fbx_bake_fur`, `fur_layers`, `fur_viewport_layers`, `fur_length`, `fur_density`, `fur_taper`, `fur_cutoff`, `fur_gravity`, `fur_comb`, `fur_root_ao`, `fur_parts`, `fur_materials`, `fur_mask_channel`, `fur_f_channels`, `fur_f_preview`.
+- v4 family: `list_characters`, `list_variants`, `lod_hash`, `no_tos`, `no_guess`, `no_verify`, `root_motion_threshold`.
+
+Omitted options keep the original exporters' defaults; explicit selections take precedence. `root_motion=all` is accepted only by traditional exporters, not the v5 Blender path.
+
+For safety, arbitrary local-file arguments such as `--tos-json`, `--names` and `--tex-dir`, plus debugging switches, are not exposed to the browser. Use the original scripts directly when you need them. The original command lines remain available:
 
 ```powershell
 python uab_to_model_v4.py .\CacheBundleFiles -c Parmon_10011 -o .\out --root-motion keep
 python -B aniimo/legacy.py --help
+python -B aniimo/pipeline/extract.py --help
 ```
 
-通过 WebUI 的旧版任务会校验参数和路径、把缓存放在输出工作区，再调用原导出器。服务器运行环境变量：
+Legacy tasks submitted from the WebUI validate options and paths, redirect caches into the output workspace, then invoke the original exporter. Their environment contract is:
 
-| 变量 | 含义 |
+| Variable | Meaning |
 |---|---|
-| `ANIIMO_INPUT`, `ANIIMO_OUTPUT` | 输入目录与独立项目目录（绝对路径） |
-| `ANIIMO_PLATFORM` | `auto` / `windows` / `android` |
-| `ANIIMO_CHARACTERS`, `ANIIMO_JOBS`, `ANIIMO_SNIFF` | 逗号分隔编号或 `all`、并发、是否文件头识别 |
-| `ANIIMO_OPTIONS`, `ANIIMO_PIPELINE`, `BLENDER_BIN` | 选项 JSON、流程及 Blender 可执行文件 |
+| `ANIIMO_INPUT`, `ANIIMO_OUTPUT` | Game input directory and separate project root (absolute paths) |
+| `ANIIMO_PLATFORM` | `auto`, `windows` or `android` |
+| `ANIIMO_CHARACTERS`, `ANIIMO_JOBS`, `ANIIMO_SNIFF` | Comma-separated IDs or `all`, worker count, and header sniffing |
+| `ANIIMO_OPTIONS`, `ANIIMO_PIPELINE`, `BLENDER_BIN` | Options JSON, pipeline name and Blender executable |
 
-也可以手动运行扫描、导出、平台阶段，然后由 Blender 调用；在受支持的 shell 中：
+The core stages can also be called manually. Set the environment variables above, with `ANIIMO_OUTPUT` pointing to the project root and `ANIIMO_INPUT` to the game directory:
 
 ```text
 python -B -u aniimo/pipeline/extract.py scan
@@ -142,47 +188,75 @@ blender -b -t 4 --factory-startup --python-exit-code 1 -P aniimo/pipeline/tracks
 python -B aniimo/pipeline/index120_aligned.py
 ```
 
-手动运行时自行设置上述环境变量，`ANIIMO_OUTPUT` 为项目根，`ANIIMO_INPUT` 为游戏目录。Blender 默认保留根运动；`PARMON_ROOT=xz` 选择清除水平位移。重建按编号会替换该项目对应输出，手改工程请另存。
+Blender preserves root motion by default. Set `PARMON_ROOT=xz` for the in-place variant. Rebuilding by ID replaces that project's corresponding output, so save a copy of any project you edited by hand first. These environment variables are the same ones the job scheduler sets; the browser never executes a user-supplied command string.
 
-## 输出目录、恢复和安全
+See [the original CLI notes](docs/ORIGINAL_CLI.md) and the repository's `*_command_usage.txt` files for the historical launch syntax. The v4, v4.4 and v4.5 scripts retain their model-format options while adding the path and cache containment described above.
 
-输出父目录下自动生成 `<output_dir>/aniimo-<platform>-<12位路径标识>/` 项目：
+## Outputs, recovery and security
+
+The chosen output parent gets an isolated project directory named `aniimo-<platform>-<12-character path identifier>/`:
 
 ```text
-cache/                     资源索引、角色表、材质引用、错误清单
-Textures/                 提取贴图（有成功解码的引用）
-PlatformFix/              PlatformData 归档与映射
-*.zip                     UnityPy 分片资源
-V5/NLA120_MirrorX/        最终 X 镜像 120 fps 独立 NLA 工程及报告
-V5/.work/base/Blender/    隐藏的增量构建缓存，不单独发布或提供下载
-.tmp/                     单任务临时目录，不提供下载
+cache/                         Resource indexes, character table, material references and errors
+Textures/                     Extracted textures for references that decoded successfully
+PlatformFix/                  PlatformData archive and mappings
+*.zip                         UnityPy resource shards
+V5/NLA120_MirrorX/            Final mirrored 120 fps projects with independent NLA tracks and reports
+V5/.work/base/Blender/        Hidden incremental-build cache; not a second deliverable or downloadable result
+.tmp/                         Per-job temporary directory; not exposed for download
 ```
 
-所有扫描索引、缓存和临时文件都在输出项目，输入目录只读。复制项目到另一台机器时，重新填入项目路径并安装依赖；缺少的工具会在任务前报错。任务状态在 `--state-dir`，取消终止子进程组，重启将未完成任务标记为中断，重试可继续。SSE 有事件序号；界面保留有限行数，完整日志可下载。结果下载排除缓存、基础工程、隐藏临时文件、符号链接和目录穿越。
+Every scan index, cache and temporary file belongs in the output project; the input directory is read-only. To move a project to another computer, select the new project path and install the dependencies there. Missing tools are rejected before a Blender job starts. It is not necessary to keep or export `V5/.work` as a separate result: it only enables incremental reuse, while `V5/NLA120_MirrorX` is the final output. Already generated old directories are not deleted automatically.
 
-默认只监听 `127.0.0.1`。写接口只接受 JSON 和当前页面注入的随机 `X-Token`，校验 Host/Origin，禁止跨站；运行固定白名单阶段和参数数组，不接受任意命令。分享日志前仍请人工检查本机路径和用户名。遇到错误先看“实时日志”定位阶段，再核对环境、读写权限、资源平台和缓存是否完整。上传 issue 时提供脱敏日志与游戏版本，不要上传游戏包。
+Task state lives under `--state-dir`. Cancelling terminates the running child process group. A service restart marks unfinished tasks as interrupted, and retrying resumes with the selected workflow. SSE events have sequence numbers, so reconnect can skip already received lines. The UI retains a bounded number of log lines; the full log can be downloaded. Result downloads exclude caches, base projects, hidden temporary files, symbolic links and directory traversal.
 
-## 验证与限制
+Only `127.0.0.1` is bound. Write requests require JSON and the random per-launch token injected into the page; Host and Origin are validated and cross-site requests are refused. The scheduler accepts only whitelisted pipeline names and an options object whose keys, types and ranges are validated. It never evaluates browser-provided code or concatenates a shell command. Log lines shown in the browser are escaped as text. Before sharing logs, inspect them for local usernames or paths. When reporting an error, include the stage from the live log, a sanitised error message and the game/client version; do not upload the game bundles.
 
-已完成的验收记录：
+## Verification and limitations
 
-- 单元测试覆盖路径嵌套、参数类型/范围、目录浏览限制、跨站拒绝、本地令牌、排队、事件游标和中断恢复。
-- Windows 上用真实 UnityPy 处理 **47 个实际样本包**：首次扫描与增量复用经管线测试，WebUI 的扫描→导出→平台材质任务完成；选择角色 `10011` 得到 10 网格、158 材质、1 Avatar、129 段动作、4 张纹理的缓存（这是从 47 个样本包提取的子集，不是客户端全库）。
-- 从这个新提取缓存构建 `10011`，经 WebUI 回读验证 **123 条** 120 fps NLA，均从第 1 帧开始，镜像蒙皮最大误差约 4.17e-7；结果中 `.blend` 为 43,268,849 字节，下载大小与文件一致。取消传统资源搜索后确认子进程退出。
-- 用真实浏览器验收 1440 px 桌面、390 px 手机、右侧日志、移动端抽屉、目录预检、节点折叠、结果列表和接口加载。CI 配置覆盖 Windows/Linux/macOS 的 Python 3.11/3.13；实际 CI 状态以推送后的 Actions 页面为准。
+The repository records these concrete checks:
 
-**未验证：**真实 Android 客户端完整资源、全部 ASTC/ETC2 贴图、Android 真机上的 Termux 完整依赖安装、macOS 实际 Blender 启动、所有 v4.4/v4.5 参数组合。没有可运行的 Blender 时不会伪造 Blender 输出。定位为可扩展的本地工具，不保证所有游戏版本、设备或资源部件完全相同。更详细的原始 CLI 说明在 [docs/ORIGINAL_CLI.md](docs/ORIGINAL_CLI.md)，入口是 [webui.py](webui.py)、[aniimo/server.py](aniimo/server.py)、[aniimo/jobs.py](aniimo/jobs.py) 和 [aniimo/pipeline](aniimo/pipeline)。
+- Python unit tests cover directory nesting, path and option validation, browse boundaries, cross-site rejection, launch-token authentication, queuing, event cursors and interruption recovery. They also assert that intermediates live under the hidden `.work` path.
+- On Windows, a small real fixture of **47 bundles** was scanned through UnityPy and incrementally rescanned. A WebUI task completed scan → export → PlatformData resolution. Selecting character `10011` yielded a cache with 10 meshes, 158 materials, one Avatar, 129 source clips and four textures. This is a subset extracted from the fixture, not the full game library.
+- A fresh extraction cache was built into `10011` through the WebUI. Reopening the result verified **123 independent NLA tracks**, 120 fps, every track starting at frame 1, and a maximum mirrored-skin error of approximately `4.17e-7`. After relocating the private intermediate cache, another rebuild still verified all 123 tracks; the downloaded `.blend` matched the size reported by the results API. Cancelling a traditional asset search was followed by confirmation that the child process exited.
+- A real browser completed the desktop 1440 px and mobile 390 px checks of the right-hand live log, mobile drawer, path preflight, node collapse, results list and API loading. Node dragging was checked against pointer displacement on consecutive drags and double-click reset. The configured CI matrix covers Windows, Linux and macOS with Python 3.11 and 3.13; consult the Actions page for the result of the latest commit.
 
----
+**Not verified:** complete extraction of real Android client resources, every ASTC/ETC2 texture variant, a complete Termux dependency installation on a physical Android device, starting Blender on macOS, or every option combination in v4.4/v4.5. No Blender output is fabricated when Blender is absent. This is an extendable local tool and does not promise that every game version, device or asset part behaves identically.
 
-## English guide
+## Project structure
 
-**Aniimo Asset Workbench** is a local browser UI for inspecting and extracting authorised Aniimo Unity bundles, exporting GLB/FBX, and building corrected Blender projects. It ships no game assets, caches or keys, does not bypass directory permissions, and provides no public-network listener.
+```text
+webui.py                         Local workbench entry point
+start.cmd / start.sh             Windows and Unix/Termux launchers
+requirements.txt                 Python runtime dependencies
+aniimo/
+  __init__.py                    Package version
+  server.py                      Loopback HTTP/SSE server, token and file boundaries
+  jobs.py                        Durable queue, process-group supervision and stage dispatch
+  settings.py                    Path, platform and option validation; environment report
+  legacy.py                      Adapter for the original extractors and exporters
+  static/
+    index.html                   Local workbench markup (Chinese interface labels)
+    styles.css                   Desktop node canvas and mobile drawer layout
+    app.js                       Character browser, job/log stream, node interaction
+  pipeline/
+    extract.py                   UnityPy scan/export/platform command entry
+    unitypy_branch.py            Bundle discovery and sharded object export
+    io_utils.py                  Atomic writes and optional orjson fallback
+    slots.py, layers.py, recover_hdr.py
+    platform_scan.py, v4_platform.py, resolve_v5.py
+    assemble_v5_aligned.py       Base Blender project assembly
+    rigmotion.py, rigmotion_v5.py, motion_sources.py, fix_coat.py
+    mirror_x.py                  X-axis correction in mesh, rig and animation data
+    shellfur.py                  Hair cards, materials and geometry nodes
+    tracks120_aligned.py         120 fps independent NLA, replay and sampling checks
+    index120_aligned.py          Final project and action catalog indexes
+    pipeline_paths.py            Project outputs and private intermediate location
+tests/test_webui.py              Local API, validation, queue and path tests
+docs/ORIGINAL_CLI.md             Archived original CLI introduction
+docs/screenshots/                Browser screenshots used in both READMEs
+Aniimo_UI_Img_ResearchBook_Enter/  Original character illustrations
+uab_extract.py, uab_to_model*.py Original command-line tools and compatibility entry points
+```
 
-1. **Start:** Install Python 3.11+ and `pip install -r requirements.txt`. Blender 4.5 LTS is only needed for Blender outputs. Run `python webui.py` (or `start.cmd` / `./start.sh`) and open **http://127.0.0.1:8765/**. `--port 0` picks a free port. No Node.js, Docker or CDN is required.
-2. **Use:** Enter independent game input and output directories, check them, select Windows/Android/auto asset platform and a workflow, optionally choose characters, submit, and inspect the **right-hand live stage log**. On phones the workflow becomes a single-column step layout with a task/log drawer and adjustable desktop sidebar. Scan → export → platform → full build include real UnityPy and Blender stages, not a mock progress bar.
-3. **Android:** Choose a readable explicit `/data/data/<package>/...` folder (or a legally exported copy) and select Android or auto. Ordinary Termux cannot access another app’s private data; `termux-setup-storage` only grants shared storage. ASTC/ETC2 textures may be unsupported by decoders. The UI can run in Termux at localhost; Blender is usually unavailable there, so pass extracted caches to a Blender-capable desktop for final builds. Full real Android-client compatibility is **not claimed as verified**.
-4. **Outputs:** The chosen parent gets an isolated `aniimo-<platform>-<hash>/` workspace with caches, textures, legacy exports, and final mirrored 120 fps NLA projects under `V5/NLA120_MirrorX/`. Tasks persist under `--state-dir`, support cancellation and retry after restart, replayable SSE logs, and restricted download links. The original v4/v4.4/v4.5 CLI stays available and can also be launched as compatibility workflows.
-5. **Verification:** Python tests, CI for Windows/Linux/macOS, live API checks with 47 real sample bundles, and a browser-verified three-stage build of 10011 (123 mirrored NLA clips, 120 fps) are documented above. macOS Blender launch, real Android resources, Termux installation, and every legacy option remain explicitly unverified.
-
-Original CLI reference: [docs/ORIGINAL_CLI.md](docs/ORIGINAL_CLI.md). Licensed under the repository’s [MIT License](LICENSE).
+The interface labels are in Simplified Chinese; this English README maps them to English descriptions. For a complete Simplified Chinese guide, see [README.zh-CN.md](README.zh-CN.md). The original repository's CLI code, illustrations and usage notes are retained; see [LICENSE](LICENSE) for the MIT licence and [the original CLI notes](docs/ORIGINAL_CLI.md) for historical usage. No game assets or user caches are included in this project.
