@@ -118,14 +118,17 @@ termux-setup-storage   # 仅在需要读共享存储时执行并授权
 
 界面高级选项包括并发数、`clips` 正则、`fps`、`lod`、`variant`、`parts`、`anim_from`、`root_motion`、`sample`、`sniff`、`verify`、`skip_existing`、`fbx`、`no_anim`、`render`。通用资产可选择 `asset_mode=export/list/find`、`types`、`keyword`、`mesh_json`、`split`、`raw_fallback`、`unity_version`。传统 v44/v45 还接受 `blend`、`pack_textures`、`no_textures`、`all_char_textures`、`no_cache`、`fast_png`、`compress_blend`、`shell_fur`、`fbx_bake_fur`、`fur_layers`、`fur_viewport_layers`、`fur_length`、`fur_density`、`fur_taper`、`fur_cutoff`、`fur_gravity`、`fur_comb`、`fur_root_ao`、`fur_parts`、`fur_materials`、`fur_mask_channel`、`fur_f_channels`、`fur_f_preview`。v4 系列另有 `list_characters`、`list_variants`、`lod_hash`、`no_tos`、`no_guess`、`no_verify`、`root_motion_threshold`。默认值沿用原实现；显式选择优先。
 
-`--tos-json`、`--names`、`--tex-dir`、任意本机文件及调试开关不开放给浏览器，需要时直接使用原 CLI。原命令行继续保留：
+`--tos-json`、`--names`、`--tex-dir`、任意本机文件及调试开关不开放给浏览器，需要时直接使用命名清晰的命令行引擎：
 
 ```powershell
-python uab_to_model_v4.py .\CacheBundleFiles -c Parmon_10011 -o .\out --root-motion keep
-python -B aniimo/legacy.py --help
+python export_rigged_models.py .\CacheBundleFiles -c Parmon_10011 -o .\out --root-motion keep
+python extract_unity_assets.py .\CacheBundleFiles --find Parmon_10011
+python export_shellfur_models.py --help
+python export_optimized_models.py --help
+python -B aniimo/engine_runner.py --help
 ```
 
-通过 WebUI 的旧版任务会校验参数和路径、把缓存放在输出工作区，再调用原导出器。服务器运行环境变量：
+四个引擎按职责命名：[extract_unity_assets.py](extract_unity_assets.py) 提取通用 Unity 资产；[export_rigged_models.py](export_rigged_models.py) 重建带骨骼/蒙皮/动画的 GLB 与 FBX；[export_shellfur_models.py](export_shellfur_models.py) 生成 PBR 与 Shell Fur 的 Blender 工程；[export_optimized_models.py](export_optimized_models.py) 使用优化缓存流程生成 Blender 模型。WebUI 的 `assets`、`v4`、`v44`、`v45` 场景通过 [aniimo/engine_runner.py](aniimo/engine_runner.py) 调用它们；默认推荐 v5 流程。引擎任务会校验参数和路径、把缓存放在输出工作区。服务器运行环境变量：
 
 | 变量 | 含义 |
 |---|---|
@@ -174,7 +177,7 @@ V5/.work/base/Blender/    隐藏的增量构建缓存，不单独发布或提供
 - 从这个新提取缓存构建 `10011`，经 WebUI 回读验证 **123 条** 120 fps NLA，均从第 1 帧开始，镜像蒙皮最大误差约 4.17e-7；结果中 `.blend` 为 43,268,849 字节，下载大小与文件一致。取消传统资源搜索后确认子进程退出。
 - 用真实浏览器验收 1440 px 桌面、390 px 手机、右侧日志、移动端抽屉、目录预检、节点折叠、结果列表和接口加载。CI 配置覆盖 Windows/Linux/macOS 的 Python 3.11/3.13；实际 CI 状态以推送后的 Actions 页面为准。
 
-**未验证：**真实 Android 客户端完整资源、全部 ASTC/ETC2 贴图、Android 真机上的 Termux 完整依赖安装、macOS 实际 Blender 启动、所有 v4.4/v4.5 参数组合。没有可运行的 Blender 时不会伪造 Blender 输出。定位为可扩展的本地工具，不保证所有游戏版本、设备或资源部件完全相同。更详细的原始 CLI 说明在 [docs/ORIGINAL_CLI.md](docs/ORIGINAL_CLI.md)，入口是 [webui.py](webui.py)、[aniimo/server.py](aniimo/server.py)、[aniimo/jobs.py](aniimo/jobs.py) 和 [aniimo/pipeline](aniimo/pipeline)。
+**未验证：**真实 Android 客户端完整资源、全部 ASTC/ETC2 贴图、Android 真机上的 Termux 完整依赖安装、macOS 实际 Blender 启动、所有 v4.4/v4.5 参数组合。没有可运行的 Blender 时不会伪造 Blender 输出。定位为可扩展的本地工具，不保证所有游戏版本、设备或资源部件完全相同。完整 CLI 参考见 [docs/CLI_REFERENCE.md](docs/CLI_REFERENCE.md)，入口是 [webui.py](webui.py)、[aniimo/server.py](aniimo/server.py)、[aniimo/jobs.py](aniimo/jobs.py) 和 [aniimo/pipeline](aniimo/pipeline)。
 
 ---
 

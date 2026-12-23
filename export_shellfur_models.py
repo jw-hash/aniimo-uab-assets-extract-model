@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-uab_to_model_v4_shellfur_v44.py (v4.4 / 2026-11-17) —— 从 Unity .uab 重建带「骨骼 + 蒙皮权重 + BlendShape + 动画 + Shell Fur」的角色与静态模型
+export_shellfur_models.py (v4.4 / 2026-11-17) —— 从 Unity .uab 重建带「骨骼 + 蒙皮权重 + BlendShape + 动画 + Shell Fur」的角色与静态模型
 更新要点：高密丝滑 ShellFur（去斑点/去层间暗影）| 面片 Alpha 裁剪隔离 | TEMPERANCE(克制平均)骨骼朝向 | 跨包材质解析 + 0 骨骼支持
 
 输入：包含 Mesh / AnimationClip（可选 Avatar）的若干 .uab（文件或目录均可）
@@ -45,15 +45,15 @@ uab_to_model_v4_shellfur_v44.py (v4.4 / 2026-11-17) —— 从 Unity .uab 重建
 依赖：pip install UnityPy numpy        （转 FBX / 生成 .blend 与 Shell Fur 需要 Blender，可用 --blender 指定路径）
 
 示例
-  python uab_to_model.py ./bundles --list-characters
-  python uab_to_model.py ./bundles -c Parmon_10583 --list-variants
-  python uab_to_model.py ./bundles -c Parmon -o ./out -j 4 --fbx          # 整个 Parmon 系列，每个角色目录各出一份
-  python uab_to_model.py ./bundles -c Parmon_10583 -o ./out --shell-fur --blend --fur-layers 28 --fur-length 0.014
-  python uab_to_model.py ./bundles -c Parmon_10583 Parmon_1058301 -o ./out -j 8
-  python uab_to_model.py ./bundles -c all -o ./out -j 8 --root-motion xz
-  python uab_to_model.py ./bundles -c Parmon_10583 -o ./out --variant=-688515594 --clips "Idle|Walk"
-  python uab_to_model.py ./bundles -c Parmon_10583 -o ./out --lod 1 --no-anim
-  python uab_to_model.py ./bundles -c Parmon_10583 -o ./out --tos-json tos.json --root-motion all
+  python export_shellfur_models.py ./bundles --list-characters
+  python export_shellfur_models.py ./bundles -c Parmon_10583 --list-variants
+  python export_shellfur_models.py ./bundles -c Parmon -o ./out -j 4 --fbx          # 整个 Parmon 系列，每个角色目录各出一份
+  python export_shellfur_models.py ./bundles -c Parmon_10583 -o ./out --shell-fur --blend --fur-layers 28 --fur-length 0.014
+  python export_shellfur_models.py ./bundles -c Parmon_10583 Parmon_1058301 -o ./out -j 8
+  python export_shellfur_models.py ./bundles -c all -o ./out -j 8 --root-motion xz
+  python export_shellfur_models.py ./bundles -c Parmon_10583 -o ./out --variant=-688515594 --clips "Idle|Walk"
+  python export_shellfur_models.py ./bundles -c Parmon_10583 -o ./out --lod 1 --no-anim
+  python export_shellfur_models.py ./bundles -c Parmon_10583 -o ./out --tos-json tos.json --root-motion all
 """
 from __future__ import annotations
 
@@ -74,7 +74,7 @@ from pathlib import Path
 
 if getattr(sys.flags, "safe_path", sys.flags.isolated):
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-from aniimo.legacy import output_file, output_path, safe_component, separate_output, write_scan_cache
+from aniimo.engine_runner import output_file, output_path, safe_component, separate_output, write_scan_cache
 
 import numpy as np
 
@@ -1040,7 +1040,7 @@ BLENDER_SHELLFUR_SCRIPT = r'''
 在 Blender 中导入 .glb，重建 Unity 分型材质与纹理映射（CA / MOHR / N(B<->R) / F(可切换通道) / E / CoatMask / TW / ClearCrystal），
 并生成可实时调节且作用域精确隔离的 Shell Fur（壳层毛发）效果。
 支持作为标准 Blender 插件安装（Preferences -> Add-ons -> Install），在 3D 视口侧栏 N -> Shell Fur
-中一键加载 shellfur_config.json 还原游戏内毛发配置，或由 uab_to_model_v4.py 无界面自动调用：
+中一键加载 shellfur_config.json 还原游戏内毛发配置，或由 export_shellfur_models.py 无界面自动调用：
   blender -b --python blender_import_shellfur.py -- model.glb out.blend "" 30.0 --tex-dir ./textures
 """
 bl_info = {
@@ -4404,7 +4404,7 @@ def build_variant(args, char, vh, skel_parts, sel_recs, probes, clips, app, deco
         scene_nodes.append(len(nodes) - 1)
         mesh_node_of[P["name"]] = len(nodes) - 1
 
-    doc = {"asset": {"version": "2.0", "generator": "uab_to_model.py"}, "scene": 0,
+    doc = {"asset": {"version": "2.0", "generator": "export_shellfur_models.py"}, "scene": 0,
            "scenes": [{"name": tag, "nodes": scene_nodes}], "nodes": nodes,
            "meshes": meshes_out, "materials": materials}
     if skins:

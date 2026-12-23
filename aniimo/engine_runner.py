@@ -1,4 +1,4 @@
-"""Run the original CLI engines with the Aniimo Web UI environment contract."""
+"""Run the descriptive export engines with the Aniimo Web UI environment contract."""
 
 from __future__ import annotations
 
@@ -16,10 +16,10 @@ from typing import Mapping
 
 ROOT = Path(__file__).resolve().parent.parent
 ENGINES = {
-    "assets": "uab_extract.py",
-    "v4": "uab_to_model_v4.py",
-    "v44": "uab_to_model_shellfur_gemini_v4.4.py",
-    "v45": "uab_to_model_gemini_optimized_fast_v4.5.py",
+    "assets": "extract_unity_assets.py",
+    "v4": "export_rigged_models.py",
+    "v44": "export_shellfur_models.py",
+    "v45": "export_optimized_models.py",
 }
 
 _BAD_COMPONENT = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
@@ -258,7 +258,7 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         return 130
     except (OSError, ValueError) as exc:
-        print(f"Aniimo legacy: {exc}", file=sys.stderr, flush=True)
+        print(f"Aniimo engine: {exc}", file=sys.stderr, flush=True)
         return 2
 
 

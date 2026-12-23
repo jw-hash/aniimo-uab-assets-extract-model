@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from aniimo.jobs import Jobs, commands
+from aniimo.engine_runner import ENGINES, ROOT as ENGINE_ROOT, command_from_env
 from aniimo.pipeline.pipeline_paths import output_paths
 from aniimo.server import Server
 from aniimo.settings import UserError, job_config
@@ -74,6 +75,20 @@ class WorkbenchTest(unittest.TestCase):
         app = (static / 'app.js').read_text(encoding='utf-8')
         keys = re.findall(r'\bt\("([^"]+)"', app)
         self.assertEqual([key for key in keys if key not in translations], [])
+
+    def test_export_engines_have_descriptive_names_and_resolve(self):
+        self.assertEqual(set(ENGINES), {'assets', 'v4', 'v44', 'v45'})
+        self.assertEqual(set(ENGINES.values()), {'extract_unity_assets.py', 'export_rigged_models.py',
+                                                'export_shellfur_models.py', 'export_optimized_models.py'})
+        for name in ENGINES.values():
+            self.assertTrue((ENGINE_ROOT / name).is_file(), name)
+            self.assertFalse(name.startswith(('uab_extract', 'uab_to_model')))
+        for pipeline, engine in ENGINES.items():
+            env = {'ANIIMO_INPUT': str(self.source), 'ANIIMO_OUTPUT': str(self.dest), 'ANIIMO_PIPELINE': pipeline,
+                   'ANIIMO_OPTIONS': json.dumps({'asset_mode': 'list'} if pipeline == 'assets' else {}),
+                   'ANIIMO_JOBS': '1', 'ANIIMO_PLATFORM': 'auto', 'ANIIMO_SNIFF': '1'}
+            argv = command_from_env(env)
+            self.assertEqual(Path(argv[argv.index('-u') + 1]).name, engine)
 
     def test_queue_cancel_interrupt_and_replay(self):
         q = Jobs(self.root / 'state', '', start=False)

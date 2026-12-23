@@ -1,21 +1,52 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-uab_to_model_v4_fast_v45.py (v4.5 / 2026-11-17) —— 从 Unity .uab 极速重建带「骨骼 + 蒙皮权重 + BlendShape + 动画 + PBR 材质贴图」的角色与静态模型 (GLB/BLEND/FBX)
-更新要点：v4.5 全链路极速优化（压缩扫描缓存 v4 / OrderedDict LRU48 / 跨变体贴图硬链接去重 / 动画探测前置剪枝 / Blender 常驻批处理池 / 无压缩极速 .blend）| 保留 TEMPERANCE 骨骼朝向、Alpha 面片裁剪与 B<->R 法线重排
+export_rigged_models.py v2 —— 从 Unity .uab 重建带「骨骼 + 蒙皮权重 + BlendShape + 动画」的角色模型
 
 输入：包含 Mesh / AnimationClip（可选 Avatar）的若干 .uab（文件或目录均可）
-输出：<输出目录>/<角色>_<变体后缀>/ 下的 .glb、skeleton.json、variant.json、names_template.json、materials.json；
-      加 --blend / --fbx 且有 Blender 时通过常驻批处理工作池高速转出 .blend / .fbx
+输出：<输出目录>/<角色>_<变体后缀>/ 下的 .glb、skeleton.json、variant.json、names_template.json；
+      加 --fbx 且有 Blender 时再转出 .fbx
 
-依赖：pip install UnityPy numpy        （转 FBX / 生成 .blend 需要 Blender，可用 --blender 指定路径）
+为什么需要“重建”而不是“直接提取 fbx”
+  Unity 打包后 .fbx 已被拆成 Mesh / AnimationClip 等运行时资源，包内不存在 fbx 文件
+  （容器路径里的 .fbx 只是源资源路径）。本脚本把这些运行时数据重新组装成标准模型。
+
+角色、变体与命名
+  * 角色 = 容器目录名（如 Parmon_10583_LeafSheep）。衍生角色(Parmon_1058301_LeafSheep 等)的 Mesh 资产名仍沿用
+    M_Parmon_10583_ 前缀，只能靠目录区分；-c 可写编号(Parmon_10583)、系列(Parmon=该系列全部角色)、完整目录名或 all
+  * 变体 = 同一角色目录内 LOD0 Mesh 后缀不同（如 -688515594）；各 LOD 的后缀与 LOD0 可能不同(如 623013025)，
+    按“骨骼是否为该变体骨架的子集”并优先同后缀归属
+  * 输出目录/文件统一命名为 <容器目录名>_<LOD0后缀>，如 Parmon_10583_LeafSheep_-688515594
+  * 衍生角色没有自带动画时，自动借用本体编号(去掉末两位)的动画，按骨骼哈希匹配
+
+动画偏移的三个来源及处理
+  * 根运动：根节点(常见 Bip001)的位移是“角色在世界里走了多远”，原样导入会让模型飞出去。
+    默认 --root-motion xz：去掉水平位移做成原地动画(保留跳跃等垂直位移)；all 连垂直也去掉；keep 原样保留
+  * 祖先节点缺失：Pelvis/Bip001 等无蒙皮节点不在 BindPose 里，其子骨骼会变成彼此分离的根，动画与身体脱节。
+    提供 Avatar(TOS) 或 --tos-json 时，用完整骨骼路径得到精确层级并补全这些祖先节点；否则给出警告
+  * 骨骼缩放：BindPose 里带非单位缩放的骨骼(如眼球 0.01 倍)按等比缩放还原为单位骨骼，蒙皮结果不变
+  * 祖先节点位置：无蒙皮的祖先(Bip001 等)没有 BindPose。根运动载体的动画首帧带着该动画的起点位移(可达数米)，
+    不能用来定它的位置，改为用蒙皮子骨骼的精确世界矩阵自下而上反推，使子骨骼的静止局部位置与动画局部值一致
+  * 部件偏移：每个 SkinnedMeshRenderer 的 BindPose 含其相对骨架的变换(可达 1 米以上)，Blender/FBX 导入时不使用 IBM，
+    部件会掉回原点。已把偏移烘焙进顶点/法线/形变，所有部件共用同一套 IBM
+
+还原了什么
+  * 网格：顶点 / 法线 / UV / 子网格(按材质拆分)；蒙皮：每顶点最多 4 骨骼权重 + BindPose
+  * BlendShape：形变目标及其动画权重；动画：Streamed / Dense / Constant / Quantized 四种曲线
+  * 骨骼层级：BindPose 局部位移 × 动画局部位置交叉验证；无法验证的骨骼按几何关系猜测并标记
+  * 有 Avatar(TOS) 时自动取得真实骨骼名
+
+依赖：pip install UnityPy numpy        （转 FBX 需要 Blender，可用 --blender 指定路径）
 
 示例
-  python uab_to_model_v4_fast_v45.py ./bundles --list-characters
-  python uab_to_model_v4_fast_v45.py ./bundles -c Parmon_10583 --list-variants
-  python uab_to_model_v4_fast_v45.py ./bundles -c Parmon -o ./out --blend
-  python uab_to_model_v4_fast_v45.py ./bundles -c Parmon -o ./out --fbx --fast-png
-  python uab_to_model_v4_fast_v45.py ./bundles -c Parmon_10583 -o ./out --no-anim
+  python export_rigged_models.py ./bundles --list-characters
+  python export_rigged_models.py ./bundles -c Parmon_10583 --list-variants
+  python export_rigged_models.py ./bundles -c Parmon -o ./out -j 4 --fbx          # 整个 Parmon 系列，每个角色目录各出一份
+  python export_rigged_models.py ./bundles -c Parmon_10583 Parmon_1058301 -o ./out -j 8
+  python export_rigged_models.py ./bundles -c all -o ./out -j 8 --root-motion xz
+  python export_rigged_models.py ./bundles -c Parmon_10583 -o ./out --variant=-688515594 --clips "Idle|Walk"
+  python export_rigged_models.py ./bundles -c Parmon_10583 -o ./out --lod 1 --no-anim
+  python export_rigged_models.py ./bundles -c Parmon_10583 -o ./out --tos-json tos.json --root-motion all
 """
 from __future__ import annotations
 
@@ -30,13 +61,13 @@ import subprocess
 import sys
 import tempfile
 import zlib
-from collections import Counter, OrderedDict, defaultdict
+from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
 
 if getattr(sys.flags, "safe_path", sys.flags.isolated):
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-from aniimo.legacy import output_file, output_path, safe_component, separate_output, write_scan_cache
+from aniimo.engine_runner import output_file, output_path, safe_component, separate_output
 
 import numpy as np
 
@@ -46,7 +77,6 @@ try:
 except ImportError:  # pragma: no cover
     sys.exit("缺少依赖，请先执行: pip install UnityPy numpy")
 
-SCRIPT_VERSION = "v4.5 (2026-11-17)"
 MAGICS = (b"UnityFS", b"UnityWeb", b"UnityRaw", b"UnityArchive")
 S_MIRROR = np.diag([-1.0, 1.0, 1.0, 1.0])          # Unity(左手) -> glTF(右手)：镜像 X
 
@@ -320,42 +350,15 @@ def _pad_skin(bw, bi, nv):
     return w, i
 
 
-def _norm_colors(raw_c, nv):
-    if raw_c is None:
-        return None
-    try:
-        arr = np.asarray(raw_c, np.float32).reshape(nv, -1)
-        if arr.shape[1] == 0:
-            return None
-        if arr.max() > 1.0 + 1e-3:
-            arr = arr / 255.0
-        if arr.shape[1] < 4:
-            out = np.ones((nv, 4), np.float32)
-            out[:, :arr.shape[1]] = arr
-            arr = out
-        else:
-            arr = arr[:, :4]
-        return np.clip(arr, 0.0, 1.0)
-    except Exception:
-        return None
-
-
-def read_part(obj, mesh_name, part, lod, file="", fname="", pid=0):
+def read_part(obj, mesh_name, part, lod):
     t = obj.read_typetree()
     h = MeshHandler(obj.read())
     h.process()
-    P = {"name": part, "mesh_name": mesh_name, "lod": lod,
-         "file": file, "fname": fname, "pid": pid}
+    P = {"name": part, "mesh_name": mesh_name, "lod": lod}
     P["pos"] = np.asarray(h.m_Vertices, np.float64).reshape(-1, 3)
     nv = len(P["pos"])
     P["nrm"] = np.asarray(h.m_Normals, np.float64).reshape(nv, -1)[:, :3] if h.m_Normals is not None else None
     P["uv"] = np.asarray(h.m_UV0, np.float64).reshape(nv, -1)[:, :2] if h.m_UV0 is not None else None
-    uv1 = getattr(h, "m_UV1", None)
-    try:
-        P["uv1"] = np.asarray(uv1, np.float64).reshape(nv, -1)[:, :2] if uv1 is not None else None
-    except Exception:
-        P["uv1"] = None
-    P["colors"] = _norm_colors(getattr(h, "m_Colors", None), nv)
     P["tris"] = [np.asarray(s, np.uint32).reshape(-1, 3) for s in h.get_triangles()]
     P["bw"], P["bi"] = _pad_skin(h.m_BoneWeights, h.m_BoneIndices, nv)
     P["hashes"] = [int(x) for x in t.get("m_BoneNameHashes", [])]
@@ -509,10 +512,9 @@ def write_glb(path, doc, gl):
     total = 12 + 8 + len(js) + 8 + len(gl.bin)
     with open(path, "wb") as f:
         f.write(struct.pack("<III", 0x46546C67, 2, total))
-        f.write(struct.pack("<II", len(js), 0x4E4F534A))
-        f.write(js)
-        f.write(struct.pack("<II", len(gl.bin), 0x004E4942))
-        f.write(gl.bin)
+        f.write(struct.pack("<II", len(js), 0x4E4F534A) + js)
+        f.write(struct.pack("<II", len(gl.bin), 0x004E4942) + bytes(gl.bin))
+
 
 
 # =========================================================================== #
@@ -523,18 +525,16 @@ def safe_name(s):
     return safe_component(s)
 
 
+
 # =========================================================================== #
-# 并行基础设施：真实 LRU 缓存已加载的 bundle；任务按文件聚簇减少重复解压
+# 并行基础设施：每个进程缓存已加载的 bundle；任务只传 (文件, 序列化文件名, path_id)，便于多进程
 # =========================================================================== #
-_ENV_CACHE = OrderedDict()
-_ENV_CACHE_MAX = 48
+_ENV_CACHE = {}
 
 
 def _cache_env(file, env, idx):
-    if file in _ENV_CACHE:
-        _ENV_CACHE.move_to_end(file)
-    elif len(_ENV_CACHE) >= _ENV_CACHE_MAX:
-        _ENV_CACHE.popitem(last=False)
+    if len(_ENV_CACHE) >= 6:                                 # 只缓存最近几个 bundle，防止内存无限增长
+        _ENV_CACHE.pop(next(iter(_ENV_CACHE)))
     _ENV_CACHE[file] = (env, idx)
 
 
@@ -545,109 +545,43 @@ def _get_obj(file, fname, pid):
         idx = {(getattr(o.assets_file, "name", ""), o.path_id): o for o in env.objects}
         _cache_env(file, env, idx)
         ent = _ENV_CACHE[file]
-    else:
-        _ENV_CACHE.move_to_end(file)
     return ent[1][(fname, pid)]
 
 
 def pmap(pool, fn, arglist):
-    """按参数首元素(bundle 路径)排序聚簇提交以提升 _ENV_CACHE 命中率，同时保持原序返回结果。"""
-    if not arglist:
-        return []
+    """有进程池就并行，否则顺序执行；结果顺序与参数顺序一致。"""
     if pool is None:
-        order = sorted(range(len(arglist)), key=lambda i: str(arglist[i][0]) if arglist[i] else "")
-        out = [None] * len(arglist)
-        for i in order:
-            out[i] = fn(*arglist[i])
-        return out
-    order = sorted(range(len(arglist)), key=lambda i: str(arglist[i][0]) if arglist[i] else "")
-    futs = [(i, pool.submit(fn, *arglist[i])) for i in order]
-    out = [None] * len(arglist)
-    for i, f in futs:
-        out[i] = f.result()
-    return out
+        return [fn(*a) for a in arglist]
+    futs = [pool.submit(fn, *a) for a in arglist]
+    return [f.result() for f in futs]
 
 
 MESH_TOKEN_RE = re.compile(r"^M_(?P<c>[A-Za-z]+_\d+)_")
-CHAR_SEG_RE = re.compile(r"^(?P<c>[A-Za-z]+_\d{4,})(?:_|$)")      # 角色目录名：Parmon_1058301_LeafSheep
-_GENERIC_DIR_SEGS = frozenset({
-    "assets", "art", "res", "resources", "mesh", "meshes", "model", "models",
-    "prefab", "prefabs", "fbx", "lod", "lods", "lod0", "lod1", "lod2", "lod3",
-    "material", "materials", "texture", "textures", "animation", "animations",
-    "anim", "anims", "rig", "avatar", "avatars", "common", "shared", "runtime",
-})
+CHAR_SEG_RE = re.compile(r"^(?P<c>[A-Za-z]+_\d+)(?:_|$)")      # 角色目录名：Parmon_1058301_LeafSheep
 
 
 def token_match(token, seg):
-    """目录名 seg 是否属于 token：全名相等 / 以 'token_' 开头（大小写不敏感）。
+    """目录名 seg 是否属于 token：全名相等 / 以 'token_' 开头（id 或系列前缀）。
     Parmon_10583 匹配 Parmon_10583_LeafSheep，但不匹配 Parmon_1058301_LeafSheep；Parmon 匹配全部 Parmon_*。"""
     if token in ("all", "*"):
         return bool(CHAR_SEG_RE.match(seg))
-    sl, tl = seg.lower(), token.lower()
-    return sl == tl or sl.startswith(tl + "_")
+    return seg == token or seg.startswith(token + "_")
 
 
-def _leaf_asset_dir(segs, start_idx=0, mesh_name=""):
-    """在命中泛化系列目录后提取具体的末端资产目录（跳过 Mesh/Prefabs/LOD 等通用词），避免道具混并。"""
-    sub = [s for s in segs[start_idx:] if s and s.lower() not in _GENERIC_DIR_SEGS]
-    if len(sub) >= 2:
-        return sub[-1]
-    if mesh_name:
-        stem = re.sub(r"_-?\d+$", "", mesh_name)
-        stem = re.sub(r"_LOD\d+$", "", stem, flags=re.I)
-        stem = re.sub(r"^M_", "", stem)
-        if stem:
-            return stem
-    return sub[-1] if sub else (segs[start_idx] if start_idx < len(segs) else "")
-
-
-def pick_char_dir(tokens, segs, mesh_name=""):
-    """在容器目录的各级名称里挑出角色或资产目录：
-    1) 优先返回形如 <系列>_<4位以上编号>[_*] 的角色目录；
-    2) 若命中无编号目录（如道具/家具），则按各自最末级具体资产子目录独立分组，避免全series混并。"""
+def pick_char_dir(tokens, segs):
+    """在容器目录的各级名称里挑出角色目录（优先形如 <系列>_<编号>[_*] 的那一级）。返回 (token, 目录名) 或 None"""
     for t in tokens:
-        good = [x for x in segs if token_match(t, x) and CHAR_SEG_RE.match(x)]
-        if good:
-            return t, good[0]
-        hits = [i for i, x in enumerate(segs) if token_match(t, x)]
-        if hits:
-            leaf = _leaf_asset_dir(segs, hits[0], mesh_name=mesh_name)
-            if leaf:
-                return t, leaf
+        cands = [x for x in segs if token_match(t, x)]
+        if not cands:
+            continue
+        good = [x for x in cands if CHAR_SEG_RE.match(x)]
+        return t, (good or cands)[0]
     return None
 
 
-def _pptr_tuple(p):
-    if p is None:
-        return None
-    if isinstance(p, dict):
-        fid = int(p.get("m_FileID", 0))
-        pid = int(p.get("m_PathID", 0))
-    else:
-        fid = int(getattr(p, "m_FileID", getattr(p, "file_id", 0)))
-        pid = int(getattr(p, "m_PathID", getattr(p, "path_id", 0)))
-    return (fid, pid) if pid != 0 else None
-
-
-def _norm_ext_name(ext):
-    """UnityPy FileIdentifier 的路径常写在 ext.path（如 archive:/CAB-xxx/CAB-xxx），ext.name 常为空。"""
-    for attr in ("path", "name"):
-        v = getattr(ext, attr, "") or ""
-        if v:
-            v = v.replace("\\", "/").rsplit("/", 1)[-1]
-            if v:
-                return v
-    return ""
-
-
-def t_scan_bundle_index(file):
-    """极速两段式首轮索引：仅读取 AssetBundle.m_Container、externals 与轻量 peek_name()，
-    完全跳过跨全包的重型 read_typetree()，并将索引结构精简以便进程间高速传输与本地磁盘缓存。"""
-    out = {
-        "file": file, "meshes": [], "clips": [], "avatars": [],
-        "materials": [], "textures": [], "renderers": [],
-        "externals": {}, "chars": {}, "error": None,
-    }
+def t_scan(file, tokens):
+    """扫描一个 bundle：返回与各角色相关的 Mesh / AnimationClip 条目、Avatar 骨骼名表、角色目录统计。"""
+    out = {"file": file, "meshes": [], "clips": [], "tos": {}, "chars": {}, "error": None}
     try:
         env = UnityPy.load(file)
         objs = list(env.objects)
@@ -659,91 +593,32 @@ def t_scan_bundle_index(file):
     chars = Counter()
     for obj in objs:
         tn = obj.type.name
-        fname = getattr(obj.assets_file, "name", "")
-        if fname and fname not in out["externals"]:
-            exts = [_norm_ext_name(ext) for ext in (getattr(obj.assets_file, "externals", []) or [])]
-            out["externals"][fname] = exts
-        if tn not in ("Mesh", "AnimationClip", "Avatar", "Material", "Texture2D", "SkinnedMeshRenderer", "MeshRenderer"):
+        if tn not in ("Mesh", "AnimationClip", "Avatar"):
             continue
+        fname = getattr(obj.assets_file, "name", "")
+        if tn == "Avatar":
+            try:                                        # TOS: 路径哈希 -> 完整路径，既给骨骼名也给精确层级
+                for h, path in obj.read_typetree().get("m_TOS", []):
+                    out["tos"][int(h)] = str(path)
+            except Exception:
+                pass
+            continue
+        name = obj.peek_name() or ""
         cp = cmap.get((fname, obj.path_id), "")
-        if tn == "Material":
-            out["materials"].append({"file": file, "fname": fname, "pid": obj.path_id,
-                                     "name": obj.peek_name() or "", "container": cp})
-        elif tn == "Texture2D":
-            out["textures"].append({"file": file, "fname": fname, "pid": obj.path_id,
-                                    "name": obj.peek_name() or "", "container": cp})
-        elif tn in ("SkinnedMeshRenderer", "MeshRenderer"):
-            out["renderers"].append({"file": file, "fname": fname, "pid": obj.path_id, "container": cp})
-        elif tn == "Avatar":
-            out["avatars"].append({"file": file, "fname": fname, "pid": obj.path_id,
-                                   "name": obj.peek_name() or "", "container": cp})
-        else:
-            name = obj.peek_name() or ""
-            segs = cp.rsplit("/", 1)[0].split("/") if "/" in cp else []
-            if tn == "Mesh" and not any(CHAR_SEG_RE.match(s) for s in segs):
-                m = MESH_TOKEN_RE.match(name)
-                if m:
-                    segs = segs + [m.group("c")]
-            if tn == "Mesh" and segs:
-                hit_c = next((s for s in segs if CHAR_SEG_RE.match(s)), None) or _leaf_asset_dir(segs, 0, mesh_name=name)
-                if hit_c:
-                    chars[hit_c] += 1
-            out["meshes" if tn == "Mesh" else "clips"].append({
-                "file": file, "fname": fname, "pid": obj.path_id,
-                "name": name, "container": cp, "segs": segs,
-            })
+        segs = cp.rsplit("/", 1)[0].split("/") if "/" in cp else []
+        if not segs:                                    # 没有容器路径：退回用资产名里的 M_<系列>_<编号>_ 推断
+            m = MESH_TOKEN_RE.match(name) if tn == "Mesh" else None
+            segs = [m.group("c")] if m else []
+        # 角色归属只看容器路径的“目录”部分：衍生角色(如 Parmon_1058301)的 Mesh 文件名仍沿用本体前缀 M_Parmon_10583_
+        if tn == "Mesh" and segs and CHAR_SEG_RE.match(segs[-1]):
+            chars[segs[-1]] += 1
+        hit = pick_char_dir(tokens, segs)
+        if hit:
+            out["meshes" if tn == "Mesh" else "clips"].append(
+                {"token": hit[0], "char_dir": hit[1], "file": file, "fname": fname, "pid": obj.path_id,
+                 "name": name, "container": cp, "bundle": os.path.basename(file)})
     out["chars"] = dict(chars)
     return out
-
-
-def t_read_renderers(items):
-    """按需批量解析目标角色相关 bundle 内的 Renderer typetree（支持 SkinnedMeshRenderer 与 MeshRenderer+MeshFilter）。"""
-    res = []
-    mf_by_file_fname = {}
-    for file, fname, pid, cp in items:
-        try:
-            obj = _get_obj(file, fname, pid)
-            t = obj.read_typetree()
-            mp = _pptr_tuple(t.get("m_Mesh"))
-            if mp is None:
-                go = _pptr_tuple(t.get("m_GameObject"))
-                if go is not None:
-                    ckey = (file, fname)
-                    if ckey not in mf_by_file_fname:
-                        mf_map = {}
-                        ent = _ENV_CACHE.get(file)
-                        if ent is not None:
-                            for o in ent[0].objects:
-                                if o.type.name == "MeshFilter" and getattr(o.assets_file, "name", "") == fname:
-                                    try:
-                                        mft = o.read_typetree()
-                                        mf_go = _pptr_tuple(mft.get("m_GameObject"))
-                                        mf_mesh = _pptr_tuple(mft.get("m_Mesh"))
-                                        if mf_go is not None and mf_mesh is not None:
-                                            mf_map[mf_go] = mf_mesh
-                                    except Exception:
-                                        pass
-                        mf_by_file_fname[ckey] = mf_map
-                    mp = mf_by_file_fname[ckey].get(go)
-            if mp is not None:
-                mats = [_pptr_tuple(x) for x in (t.get("m_Materials") or [])]
-                res.append({"file": file, "fname": fname, "pid": pid, "mesh": mp, "mats": mats, "container": cp})
-        except Exception:
-            pass
-    return res
-
-
-def t_read_avatars(items):
-    """按需批量读取候选 Avatar 的 m_TOS 路径表。"""
-    tos = {}
-    for file, fname, pid in items:
-        try:
-            obj = _get_obj(file, fname, pid)
-            for h, path in obj.read_typetree().get("m_TOS", []):
-                tos[int(h)] = str(path)
-        except Exception:
-            pass
-    return tos
 
 
 def t_mesh_info(file, fname, pid):
@@ -783,120 +658,17 @@ def t_decode_clip(file, fname, pid, fps):
 
 def t_read_part(file, fname, pid, mesh_name, part, lod):
     try:
-        return read_part(_get_obj(file, fname, pid), mesh_name, part, lod, file=file, fname=fname, pid=pid)
+        return read_part(_get_obj(file, fname, pid), mesh_name, part, lod)
     except Exception as e:
         return {"error": f"{type(e).__name__}: {e}", "name": part}
-
-
-def _iter_kv(c):
-    if isinstance(c, dict):
-        return list(c.items())
-    out = []
-    for item in (c or []):
-        if isinstance(item, (list, tuple)) and len(item) == 2:
-            out.append((item[0], item[1]))
-        elif isinstance(item, dict) and "first" in item and "second" in item:
-            out.append((item["first"], item["second"]))
-    return out
-
-
-def t_read_material(file, fname, pid):
-    """读取 Unity Material 的着色器关键字、纹理引用(含 UV Scale/Offset)、浮点参数与颜色参数。"""
-    try:
-        obj = _get_obj(file, fname, pid)
-        t = obj.read_typetree()
-        sp = t.get("m_SavedProperties") or {}
-        tex_envs = {}
-        for k, v in _iter_kv(sp.get("m_TexEnvs")):
-            if not isinstance(v, dict):
-                continue
-            pt = _pptr_tuple(v.get("m_Texture"))
-            sc = v.get("m_Scale") or {}
-            of = v.get("m_Offset") or {}
-            tex_envs[str(k)] = {
-                "pptr": pt,
-                "scale": [float(sc.get("x", 1.0)), float(sc.get("y", 1.0))],
-                "offset": [float(of.get("x", 0.0)), float(of.get("y", 0.0))],
-            }
-        floats = {str(k): float(v) for k, v in _iter_kv(sp.get("m_Floats"))}
-        colors = {}
-        for k, v in _iter_kv(sp.get("m_Colors")):
-            if isinstance(v, dict):
-                colors[str(k)] = [float(v.get("r", 1.0)), float(v.get("g", 1.0)),
-                                  float(v.get("b", 1.0)), float(v.get("a", 1.0))]
-        kws = [str(x) for x in (t.get("m_ShaderKeywords") or "").split() if x]
-        kws += [str(x) for x in (t.get("m_ValidKeywords") or []) if x]
-        return {
-            "name": str(t.get("m_Name") or obj.peek_name() or ""),
-            "fname": fname,
-            "pid": pid,
-            "shader_pptr": _pptr_tuple(t.get("m_Shader")),
-            "keywords": sorted(set(kws)),
-            "tex_envs": tex_envs,
-            "floats": floats,
-            "colors": colors,
-            "error": None,
-        }
-    except Exception as e:
-        return {"error": f"{type(e).__name__}: {e}"}
-
-
-def t_export_texture(file, fname, pid, out_path, compress_level=1):
-    try:
-        obj = _get_obj(file, fname, pid)
-        tex = obj.read()
-        img = getattr(tex, "image", None)
-        if img is None:
-            return {"error": "Texture2D.image 为空"}
-        os.makedirs(os.path.dirname(out_path), exist_ok=True)
-        # compress_level=1（或 --fast-png 时为 0）大幅加速 2K/4K 无损 PNG 写出
-        img.save(out_path, format="PNG", compress_level=int(compress_level))
-        # 在导出侧用 numpy 毫秒级预计算统计量，避免 Blender 启动主线程读写 im.pixels 卡死
-        stats = {"all_zero": False, "max_rgb": 1.0, "max_a": 1.0, "min_a": 1.0}
-        try:
-            arr = np.asarray(img)
-            h, w = arr.shape[:2]
-            sy = max(1, h // 96)
-            sx = max(1, w // 96)
-            sub = arr[::sy, ::sx]
-            if sub.ndim == 2:
-                mrgb = float(sub.max()) / 255.0
-                ma = 1.0
-                mina = 1.0
-            else:
-                ch = sub.shape[2]
-                mrgb = float(sub[..., :min(3, ch)].max()) / 255.0
-                ma = (float(sub[..., 3].max()) / 255.0) if ch >= 4 else 1.0
-                mina = (float(sub[..., 3].min()) / 255.0) if ch >= 4 else 1.0
-            stats = {
-                "all_zero": bool(mrgb < 0.004 and ma < 0.004),
-                "max_rgb": round(mrgb, 4),
-                "max_a": round(ma, 4),
-                "min_a": round(mina, 4),
-            }
-        except Exception:
-            pass
-        ts = getattr(tex, "m_TextureSettings", None)
-        return {
-            "name": str(getattr(tex, "m_Name", "") or obj.peek_name() or ""),
-            "width": int(img.width),
-            "height": int(img.height),
-            "wrap_u": int(getattr(ts, "m_WrapU", 0)) if ts else 0,
-            "wrap_v": int(getattr(ts, "m_WrapV", 0)) if ts else 0,
-            "stats": stats,
-            "error": None,
-        }
-    except Exception as e:
-        return {"error": f"{type(e).__name__}: {e}"}
 
 
 # =========================================================================== #
 # 变体 / LOD 归属
 # =========================================================================== #
 MESH_NAME_RES = (
-    re.compile(r"^M_(?P<base>.+?)_(?P<part>(?!LOD\d+(?:_|$))[A-Za-z]+\d*)(?:_LOD(?P<lod>\d+))?_(?P<hash>-?\d+)$"),
-    re.compile(r"^M_(?P<base>[A-Za-z]+_\d+)_(?P<part>(?!LOD\d+(?:_|$)).+?)(?:_LOD(?P<lod>\d+))?_(?P<hash>-?\d+)$"),   # 部件名含下划线时的兜底
-    re.compile(r"^(?:M_)?(?P<part>.+?)(?:_LOD(?P<lod>\d+))?_(?P<hash>-\d{4,}|\d{5,})$"),                          # 通用/道具网格名兜底
+    re.compile(r"^M_(?P<base>.+?)_(?P<part>[A-Za-z]+\d*)(?:_LOD(?P<lod>\d+))?_(?P<hash>-?\d+)$"),
+    re.compile(r"^M_(?P<base>[A-Za-z]+_\d+)_(?P<part>.+?)(?:_LOD(?P<lod>\d+))?_(?P<hash>-?\d+)$"),   # 部件名含下划线时的兜底
 )
 
 
@@ -998,196 +770,71 @@ def guess_parents(H, W, parent, has_track, log):
 
 
 # =========================================================================== #
-# 极速常驻批量 Blender 导出：单进程连续重置并转换多个 GLB -> .blend / .fbx（无 Shell Fur 负载）
+# GLB -> FBX（借助 Blender，无界面运行）
 # =========================================================================== #
-BLENDER_BATCH_EXPORT = r"""
-import json, os, sys
-from pathlib import Path
-import bpy
-
+BLENDER_SCRIPT = r'''
+import bpy, sys
 argv = sys.argv[sys.argv.index("--") + 1:]
-manifest_path = argv[0]
-jobs = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+src, dst = argv[0], argv[1]
+fps = float(argv[2]) if len(argv) > 2 else 30.0
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.context.scene.render.fps = int(round(fps))          # 烘焙按场景帧率采样，默认 24 会让 30fps 动画被重采样
+bpy.context.scene.render.fps_base = 1.0
+bpy.ops.import_scene.gltf(filepath=src)
+arm = [o for o in bpy.data.objects if o.type == 'ARMATURE']
+# glTF 导入器会给骨骼生成自定义显示形状(Icosphere)，它不属于模型，删除以免被导出成多余网格
+shapes = set()
+for a in arm:
+    for pb in a.pose.bones:
+        if pb.custom_shape is not None:
+            shapes.add(pb.custom_shape)
+            pb.custom_shape = None
+for o in shapes:
+    bpy.data.objects.remove(o, do_unlink=True)
+# 将每个 Action 保证带 fake user，导出时全部烘焙
+for a in bpy.data.actions:
+    a.use_fake_user = True
+bpy.ops.export_scene.fbx(
+    filepath=dst, use_selection=False, object_types={'ARMATURE', 'MESH'},
+    add_leaf_bones=False, bake_anim=True, bake_anim_use_all_actions=True,
+    bake_anim_use_nla_strips=False, bake_anim_force_startend_keying=True,
+    bake_anim_simplify_factor=0.0, mesh_smooth_type='FACE',
+    axis_forward='-Z', axis_up='Y', path_mode='COPY')
+print("FBX_EXPORT_OK", dst, "armatures:", len(arm), "actions:", len(bpy.data.actions))
+'''
 
-
-def _apply_materials_for_scene(base_dir):
-    mats_file = base_dir / "materials.json"
-    if not mats_file.is_file():
-        return
-    try:
-        raw_db = json.loads(mats_file.read_text(encoding="utf-8"))
-        mats_db = raw_db.get("materials", {})
-        img_stats_db = raw_db.get("image_stats", {})
-    except Exception:
-        return
-    img_cache = {}
-
-    def _load_img(rel, cs="sRGB"):
-        p = str((base_dir / rel).resolve())
-        key = (p, cs)
-        if key in img_cache:
-            return img_cache[key]
-        if not os.path.isfile(p):
-            return None
-        im = bpy.data.images.load(p, check_existing=True)
-        try:
-            im.colorspace_settings.name = cs
-        except Exception:
-            pass
-        img_cache[key] = im
-        return im
-
-    for mat in bpy.data.materials:
-        md = mats_db.get(mat.name)
-        if not md or not md.get("tex_envs"):
-            continue
-        mat.use_nodes = True
-        nt = mat.node_tree
-        nodes, links = nt.nodes, nt.links
-        bsdf = next((n for n in nodes if n.type == "BSDF_PRINCIPLED"), None)
-        if not bsdf:
-            continue
-        te = md["tex_envs"]
-        kws_l = {str(k).lower() for k in md.get("shader_keywords", [])}
-        mlow = mat.name.lower()
-        is_eye_or_crystal = any(w in mlow for w in ("eye", "pupil", "cornea", "iris", "lens", "crystal", "gem", "glass"))
-        ca = next((te[k] for k in ("_MainTex", "_BaseMap", "_BaseColorMap", "_AlbedoMap") if k in te), None)
-        nm = next((te[k] for k in ("_BumpMap", "_NormalMap") if k in te), None)
-        em = next((te[k] for k in ("_EmissionMap", "_EmissiveMap") if k in te), None)
-        if ca and ca.get("file"):
-            im = _load_img(ca["file"], "sRGB")
-            if im:
-                tex = nodes.new("ShaderNodeTexImage"); tex.image = im; tex.location = (-520, 260)
-                links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
-                st = ca.get("stats") or img_stats_db.get(ca["file"]) or {}
-                min_a = float(st.get("min_a", 1.0))
-                max_a = float(st.get("max_a", 1.0))
-                has_alpha_clip = ((min_a < 0.96 and max_a > 0.15)
-                                  or "_alphatest_on" in kws_l
-                                  or "_alphaclip" in kws_l)
-                if has_alpha_clip and not is_eye_or_crystal:
-                    links.new(tex.outputs["Alpha"], bsdf.inputs["Alpha"])
-                    for attr, val in (("blend_method", "HASHED"), ("shadow_method", "NONE"),
-                                      ("surface_render_method", "DITHERED"), ("use_backface_culling", False)):
-                        if hasattr(mat, attr):
-                            try:
-                                setattr(mat, attr, val)
-                            except Exception:
-                                pass
-        if nm and nm.get("file"):
-            im = _load_img(nm["file"], "Non-Color")
-            if im:
-                tex = nodes.new("ShaderNodeTexImage"); tex.image = im; tex.location = (-860, -120)
-                try:
-                    sep = nodes.new("ShaderNodeSeparateColor")
-                    comb = nodes.new("ShaderNodeCombineColor")
-                except Exception:
-                    sep = nodes.new("ShaderNodeSeparateRGB")
-                    comb = nodes.new("ShaderNodeCombineRGB")
-                sep.location = (-620, -120)
-                comb.location = (-440, -120)
-                links.new(tex.outputs["Color"], sep.inputs[0])
-                links.new(sep.outputs[2], comb.inputs[0])
-                links.new(sep.outputs[1], comb.inputs[1])
-                links.new(sep.outputs[0], comb.inputs[2])
-                nmap = nodes.new("ShaderNodeNormalMap"); nmap.location = (-240, -120)
-                links.new(comb.outputs[0], nmap.inputs["Color"])
-                links.new(nmap.outputs["Normal"], bsdf.inputs["Normal"])
-        if em and em.get("file"):
-            im = _load_img(em["file"], "sRGB")
-            if im:
-                tex = nodes.new("ShaderNodeTexImage"); tex.image = im; tex.location = (-520, -380)
-                em_sock = bsdf.inputs.get("Emission Color") or bsdf.inputs.get("Emission")
-                if em_sock:
-                    links.new(tex.outputs["Color"], em_sock)
-                    if "Emission Strength" in bsdf.inputs:
-                        bsdf.inputs["Emission Strength"].default_value = 1.0
-
-
-def _verify_fbx_in_process(job_idx, fbx_path):
-    bpy.ops.wm.read_factory_settings(use_empty=True)
-    bpy.ops.import_scene.fbx(filepath=fbx_path)
-    arms = [o for o in bpy.data.objects if o.type == 'ARMATURE']
-    meshes = [o for o in bpy.data.objects if o.type == 'MESH']
-    print(f"JOB_LOG|{job_idx}|[FBX] VERIFY armatures: {len(arms)} bones: {sum(len(a.data.bones) for a in arms)}")
-    for m in meshes:
-        sk = m.data.shape_keys
-        print(f"JOB_LOG|{job_idx}|[FBX] VERIFY mesh {m.name} verts {len(m.data.vertices)} vgroups {len(m.vertex_groups)} shape_keys {(len(sk.key_blocks) - 1) if sk else 0}")
-    arm_actions = [a for a in bpy.data.actions if not a.name.startswith("Key|")]
-    print(f"JOB_LOG|{job_idx}|[FBX] VERIFY armature actions: {len(arm_actions)} | shape-key actions: {len(bpy.data.actions) - len(arm_actions)}")
-    body = next((m for m in meshes if m.name == "Body"), None)
-    pick = next((a for a in arm_actions if "Walk" in a.name), arm_actions[0] if arm_actions else None)
-    if arms and body and pick:
-        arm = arms[0]
-        arm.animation_data_create().action = pick
-        f0, f1 = int(pick.frame_range[0]), int(pick.frame_range[1])
-        dims = []
-        for f in (f0, (f0 + f1) // 2, f1):
-            bpy.context.scene.frame_set(f)
-            dg = bpy.context.evaluated_depsgraph_get()
-            me = body.evaluated_get(dg).to_mesh()
-            xs = [body.matrix_world @ v.co for v in me.vertices]
-            mn = [min(v[i] for v in xs) for i in range(3)]
-            mx = [max(v[i] for v in xs) for i in range(3)]
-            dims.append([round(mx[i] - mn[i], 2) for i in range(3)])
-            body.evaluated_get(dg).to_mesh_clear()
-        print(f"JOB_LOG|{job_idx}|[FBX] VERIFY play {pick.name[:40]} frames {f0} {f1} Body 包围盒尺寸(x,y,z): {dims}")
-
-
-for item in jobs:
-    job_idx = item["idx"]
-    src_glb = item["glb"]
-    blend_path = item.get("blend") or ""
-    fbx_path = item.get("fbx") or ""
-    fps = float(item.get("fps", 30.0) or 30.0)
-    pack_tex = bool(item.get("pack_textures", False))
-    compress_blend = bool(item.get("compress_blend", False))
-    verify = bool(item.get("verify", True))
-    ok = True
-    err = ""
-    try:
-        bpy.ops.wm.read_factory_settings(use_empty=True)
-        bpy.context.preferences.filepaths.save_version = 0
-        try:
-            bpy.ops.import_scene.gltf(filepath=src_glb, bone_heuristic='TEMPERANCE')
-        except TypeError:
-            bpy.ops.import_scene.gltf(filepath=src_glb)
-        bpy.context.scene.render.fps = max(1, int(round(fps)))
-        _apply_materials_for_scene(Path(src_glb).parent)
-
-        if blend_path:
-            if pack_tex:
-                try:
-                    bpy.ops.file.pack_all()
-                except Exception as e:
-                    print(f"JOB_LOG|{job_idx}|[Blender] PACK_WARN {e}")
-            try:
-                bpy.ops.wm.save_as_mainfile(filepath=blend_path, compress=compress_blend)
-            except TypeError:
-                bpy.ops.wm.save_as_mainfile(filepath=blend_path)
-            print(f"JOB_LOG|{job_idx}|[Blender] BLEND_SAVE_OK {blend_path}")
-
-        if fbx_path:
-            bpy.ops.export_scene.fbx(
-                filepath=fbx_path,
-                use_selection=False,
-                bake_anim=True,
-                bake_anim_use_all_actions=True,
-                bake_anim_use_nla_strips=False,
-                bake_anim_simplify_factor=0.0,
-                add_leaf_bones=False,
-                path_mode="COPY" if pack_tex else "AUTO",
-                embed_textures=pack_tex,
-            )
-            print(f"JOB_LOG|{job_idx}|[Blender] FBX_EXPORT_OK {fbx_path}")
-            if verify:
-                _verify_fbx_in_process(job_idx, fbx_path)
-    except Exception as e:
-        ok = False
-        err = f"{type(e).__name__}: {e}"
-    print(f"JOB_DONE|{job_idx}|{1 if ok else 0}|{err}", flush=True)
-"""
-
+BLENDER_VERIFY = r'''
+import bpy, sys
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.import_scene.fbx(filepath=sys.argv[sys.argv.index("--") + 1])
+arms = [o for o in bpy.data.objects if o.type == 'ARMATURE']
+meshes = [o for o in bpy.data.objects if o.type == 'MESH']
+print("VERIFY armatures:", len(arms), "bones:", sum(len(a.data.bones) for a in arms))
+for m in meshes:
+    sk = m.data.shape_keys
+    print("VERIFY mesh", m.name, "verts", len(m.data.vertices), "vgroups", len(m.vertex_groups),
+          "shape_keys", (len(sk.key_blocks) - 1) if sk else 0)
+arm_actions = [a for a in bpy.data.actions if not a.name.startswith("Key|")]
+print("VERIFY armature actions:", len(arm_actions), "| shape-key actions:", len(bpy.data.actions) - len(arm_actions))
+# 实际播放一个动画，取 Body 变形后的包围盒尺寸（Blender 为 Z 向上）
+body = next((m for m in meshes if m.name == "Body"), None)
+pick = next((a for a in arm_actions if "Walk" in a.name), arm_actions[0] if arm_actions else None)
+if arms and body and pick:
+    arm = arms[0]
+    arm.animation_data_create().action = pick
+    f0, f1 = int(pick.frame_range[0]), int(pick.frame_range[1])
+    dg = bpy.context.evaluated_depsgraph_get()
+    import mathutils
+    dims = []
+    for f in (f0, (f0 + f1) // 2, f1):
+        bpy.context.scene.frame_set(f)
+        dg = bpy.context.evaluated_depsgraph_get()
+        me = body.evaluated_get(dg).to_mesh()
+        xs = [body.matrix_world @ v.co for v in me.vertices]
+        mn = [min(v[i] for v in xs) for i in range(3)]; mx = [max(v[i] for v in xs) for i in range(3)]
+        dims.append([round(mx[i] - mn[i], 2) for i in range(3)])
+    print("VERIFY play", pick.name[:40], "frames", f0, f1, "Body 包围盒尺寸(x,y,z):", dims)
+'''
 
 def find_blender(user_path):
     for c in ([user_path] if user_path else []) + [shutil.which("blender")]:
@@ -1196,349 +843,35 @@ def find_blender(user_path):
     return None
 
 
-def run_blender_batch(outs, blender, log, fps=30.0, want_blend=False, want_fbx=False,
-                      pack_textures=False, verify=True, compress_blend=False, jobs=1):
-    if not outs:
-        return True
-    workers = max(1, min(int(jobs or 1), len(outs)))
-    results_logs = {i: [] for i in range(len(outs))}
-    results_ok = {i: False for i in range(len(outs))}
-    manifest_items = []
-    for idx, o in enumerate(outs):
-        glb = Path(o["glb"])
-        manifest_items.append({
-            "idx": idx,
-            "glb": str(glb),
-            "blend": str(output_file(glb.parent, glb.with_suffix(".blend").name)) if want_blend else "",
-            "fbx": str(output_file(glb.parent, glb.with_suffix(".fbx").name)) if want_fbx else "",
-            "fps": fps,
-            "pack_textures": bool(pack_textures),
-            "compress_blend": bool(compress_blend),
-            "verify": bool(verify),
-        })
-
-    chunks = [manifest_items[w::workers] for w in range(workers)]
-    log(f"\n[Blender] 常驻批处理启动: {len(outs)} 个模型分配至 {workers} 个 Blender 进程"
-        + ("（无压缩极速 .blend）" if want_blend and not compress_blend else ""))
-
+def to_fbx(glb, blender, log, fps=30.0, verify=True):
+    fbx = output_file(glb.parent, glb.with_suffix(".fbx").name)
     with tempfile.TemporaryDirectory() as td:
-        sp = Path(td) / "batch_export.py"
-        sp.write_text(BLENDER_BATCH_EXPORT, encoding="utf-8")
+        sp = Path(td) / "conv.py"
+        sp.write_text(BLENDER_SCRIPT, encoding="utf-8")
+        log(f"[FBX] 调用 Blender 转换: {blender}")
+        r = subprocess.run([blender, "-b", "--factory-startup", "--python", str(sp), "--", str(glb), str(fbx), str(fps)],
+                           capture_output=True, text=True)
+        if "FBX_EXPORT_OK" not in r.stdout:
+            log("[FBX] 转换失败:\n" + (r.stdout[-1500:] + r.stderr[-1500:]))
+            return None
+        log("[FBX] " + [l for l in r.stdout.splitlines() if "FBX_EXPORT_OK" in l][0])
+        if verify:
+            vp = Path(td) / "verify.py"
+            vp.write_text(BLENDER_VERIFY, encoding="utf-8")
+            r2 = subprocess.run([blender, "-b", "--factory-startup", "--python", str(vp), "--", str(fbx)],
+                                capture_output=True, text=True)
+            for l in r2.stdout.splitlines():
+                if l.startswith("VERIFY"):
+                    log("[FBX] " + l)
+    log(f"[FBX] 已写出 {fbx} ({fbx.stat().st_size / 1e6:.2f} MB)")
+    return fbx
 
-        def run_chunk(w_idx, chunk):
-            mp = Path(td) / f"manifest_{w_idx}.json"
-            mp.write_text(json.dumps(chunk, ensure_ascii=False), encoding="utf-8")
-            r = subprocess.run(
-                [blender, "-b", "--factory-startup", "--python", str(sp), "--", str(mp)],
-                capture_output=True, text=True,
-            )
-            seen_done = set()
-            for line in r.stdout.splitlines():
-                if line.startswith("JOB_LOG|"):
-                    _, sidx, msg = line.split("|", 2)
-                    results_logs[int(sidx)].append(msg)
-                elif line.startswith("JOB_DONE|"):
-                    parts = line.split("|", 3)
-                    jidx = int(parts[1])
-                    jok = (parts[2] == "1")
-                    jerr = parts[3] if len(parts) > 3 else ""
-                    results_ok[jidx] = jok
-                    seen_done.add(jidx)
-                    if not jok and jerr:
-                        results_logs[jidx].append(f"[Blender] 失败: {jerr}")
-            for item in chunk:
-                if item["idx"] not in seen_done:
-                    results_logs[item["idx"]].append(
-                        "[Blender] 子进程异常退出:\n" + (r.stdout[-1000:] + r.stderr[-1000:])
-                    )
-
-        if workers == 1:
-            run_chunk(0, chunks[0])
-        else:
-            with ThreadPoolExecutor(max_workers=workers) as ex:
-                list(ex.map(lambda p: run_chunk(p[0], p[1]), enumerate(chunks)))
-
-    all_ok = True
-    for idx, o in enumerate(outs):
-        glb = Path(o["glb"])
-        log(f"\n[Blender] {o['tag']}:")
-        for line in results_logs[idx]:
-            log("  " + line)
-        if want_blend and glb.with_suffix(".blend").exists():
-            log(f"  [Blender] 已写出 {glb.with_suffix('.blend')} ({glb.with_suffix('.blend').stat().st_size / 1e6:.2f} MB)")
-        if want_fbx and glb.with_suffix(".fbx").exists():
-            log(f"  [FBX] 已写出 {glb.with_suffix('.fbx')} ({glb.with_suffix('.fbx').stat().st_size / 1e6:.2f} MB)")
-        if not results_ok[idx]:
-            all_ok = False
-    return all_ok
-
-
-def run_blender_pipeline(glb, blender, log, fps=30.0, want_blend=False, want_fbx=False,
-                         pack_textures=False, verify=True, compress_blend=False):
-    return run_blender_batch(
-        [{"glb": glb, "tag": Path(glb).stem}], blender, log,
-        fps=fps, want_blend=want_blend, want_fbx=want_fbx,
-        pack_textures=pack_textures, verify=verify, compress_blend=compress_blend, jobs=1,
-    )
-
-
-# =========================================================================== #
-# 材质 / 贴图解析与导出
-# =========================================================================== #
-FUR_PROP_HINTS = ("_FurLength", "_ShellCount", "_LayerCount", "_FurLayers", "_FurMap",
-                  "_FurNoiseMap", "_FurMask", "_FurDensity", "_FurThickness", "_HairLength")
-
-
-def _resolve_pptr(pptr, src_fname, mat_ctx, src_file=""):
-    if not pptr:
-        return None
-    fid, pid = pptr
-    if pid == 0:
-        return None
-    target_fname = src_fname
-    if fid > 0:
-        exts = (mat_ctx.get("externals_by_file", {}).get((src_file, src_fname))
-                or mat_ctx["externals"].get(src_fname)
-                or mat_ctx.get("externals_low", {}).get((src_fname or "").lower(), []))
-        if fid - 1 < len(exts) and exts[fid - 1]:
-            target_fname = exts[fid - 1]
-    tlow = (target_fname or "").lower()
-    hit = (mat_ctx["by_fname_pid"].get((target_fname, pid))
-           or mat_ctx.get("by_fname_low_pid", {}).get((tlow, pid))
-           or (mat_ctx.get("by_fname_low_pid", {}).get((tlow.rsplit(".", 1)[0], pid)) if "." in tlow else None))
-    if hit is not None:
-        return hit
-    return mat_ctx["by_pid"].get(pid)
-
-
-def _detect_is_fur(mname, mdata):
-    if re.search(r"(?:^|[_\-\s])(fur|shell|hair|fluff|wool|plush|furry|feather)(?:$|[_\-\s0-9])", mname, re.I):
-        return True
-    if not mdata:
-        return False
-    if any(re.search(r"(fur|shell)", kw, re.I) for kw in mdata.get("keywords", [])):
-        return True
-    keys = set(mdata.get("tex_envs", {})) | set(mdata.get("floats", {})) | set(mdata.get("colors", {}))
-    return any(k in keys or any(h.lower() in k.lower() for h in ("_Fur", "_Shell", "FurNoise", "FurMask")) for k in keys)
-
-
-def _derive_parent_char_id(cid):
-    """仅对衍生角色编号（数字长度 >= 6，如 Parmon_1058301）推导本体编号（Parmon_10583）；
-    防止 Parmon_10583（5 位）被截断为 Parmon_105 导致跨角色误匹配 T_Parmon_105XX。"""
-    m = re.match(r"^([A-Za-z]+_)(\d+)$", cid or "")
-    if not m or len(m.group(2)) < 6:
-        return None
-    return f"{m.group(1)}{m.group(2)[:-2]}"
-
-
-def _tex_matches_char_id(trec, char_full_low, cid_low):
-    """严格判断 Texture2D 是否属于指定角色：校验容器目录段或带数字边界的贴图名，杜绝 Parmon_105XX 污染。"""
-    tname_low = (trec.get("name") or "").lower()
-    cp_low = (trec.get("container") or "").lower()
-    # 剔除非模型 UI 贴图（如 UI_Img_ResearchBook_Enter_10583 等）
-    if re.match(r"^(?:ui_img_|ui_|icon_|thumb_|spr_|atlas_)", tname_low) or "/ui/" in cp_low or "/atlas/" in cp_low:
-        return False
-    segs = [s for s in cp_low.split("/")[:-1] if s] if "/" in cp_low else []
-    if segs:
-        if char_full_low and char_full_low in segs:
-            return True
-        if any(re.match(rf"^{re.escape(cid_low)}(?:_|$)", s) for s in segs):
-            return True
-    return bool(re.search(rf"(?:^|[_\-/]){re.escape(cid_low)}(?!\d)(?:[_\-.]|$)", tname_low))
-
-
-def resolve_parts_materials(args, parts, mat_ctx, plat, out_dir, pool, log, char=""):
-    """解析各部件子网格对应的 Unity Material 与 Texture2D；默认仅导出材质实际引用的贴图以大幅提速。"""
-    if args.no_textures or mat_ctx is None:
-        return {}
-    part_mat_names = {}
-    need_mat_keys = {}
-    for P in parts:
-        mesh_key = (P.get("fname", ""), P.get("pid", 0))
-        mesh_key_low = (P.get("fname", "").lower(), P.get("pid", 0))
-        rend = (mat_ctx["rend_by_mesh"].get(mesh_key)
-                or mat_ctx.get("rend_by_mesh_low", {}).get(mesh_key_low)
-                or mat_ctx["rend_by_mesh_pid"].get(P.get("pid", 0)))
-        plat_names = plat.get(P["mesh_name"]) or plat.get(re.sub(r"_LOD\d+", "", P["mesh_name"])) or []
-        names_for_part = []
-        for k in range(len(P["tris"])):
-            mrec = None
-            if rend and k < len(rend["mats"]) and rend["mats"][k]:
-                mrec = _resolve_pptr(rend["mats"][k], rend["fname"], mat_ctx["mat_lookup"], rend.get("file", ""))
-            if mrec is None and k < len(plat_names):
-                cands = (mat_ctx["mat_by_name"].get(plat_names[k])
-                         or mat_ctx.get("mat_by_name_low", {}).get(plat_names[k].lower(), []))
-                mrec = cands[0] if cands else None
-            if mrec is not None:
-                mname = mrec["name"] or (plat_names[k] if k < len(plat_names) else f"{P['name']}_mat{k:02d}")
-                need_mat_keys[(mrec["file"], mrec["fname"], mrec["pid"])] = mrec
-                names_for_part.append((mname, (mrec["file"], mrec["fname"], mrec["pid"])))
-            else:
-                mname = plat_names[k] if k < len(plat_names) else f"{P['name']}_mat{k:02d}"
-                names_for_part.append((mname, None))
-        part_mat_names[P["name"]] = names_for_part
-
-    parsed_mats = {}
-    mat_tex_resolved = {}
-    need_tex = {}
-    if need_mat_keys:
-        mat_items = list(need_mat_keys.values())
-        mat_datas = pmap(pool, t_read_material, [(r["file"], r["fname"], r["pid"]) for r in mat_items])
-        for rec, md in zip(mat_items, mat_datas):
-            if md.get("error"):
-                continue
-            key = (rec["file"], rec["fname"], rec["pid"])
-            md["file"] = rec["file"]
-            parsed_mats[key] = md
-            prop_map = {}
-            for prop, te in md["tex_envs"].items():
-                trec = _resolve_pptr(te["pptr"], rec["fname"], mat_ctx["tex_lookup"], rec["file"])
-                if trec is not None:
-                    tkey = (trec["file"], trec["fname"], trec["pid"])
-                    need_tex[tkey] = trec
-                    prop_map[prop] = (te, tkey)
-            mat_tex_resolved[key] = prop_map
-
-    # 仅导出材质实际引用的贴图；当材质未解析到贴图时，仅当存在明确数字角色编号(如 Parmon_10583)才启用按编号兜底
-    m_cid = re.match(r"^([A-Za-z]+_\d{4,})(?:_|$)", char or "")
-    auto_fallback = (len(need_tex) == 0) and bool(m_cid)
-    want_extra = bool(getattr(args, "all_char_textures", False)) or auto_fallback
-    used_fallback_tag = None
-    if char and want_extra:
-        if not m_cid:
-            if getattr(args, "all_char_textures", False):
-                log(f"      [材质] 目录 {char} 不含 4 位以上数字角色编号，已跳过 --all-char-textures 全系列扫图以防误匹配爆盘")
-        else:
-            char_full_low = char.lower()
-            cid = m_cid.group(1)
-            cid_low = cid.lower()
-            extra_found = 0
-            for trec in mat_ctx.get("textures", []):
-                tkey = (trec["file"], trec["fname"], trec["pid"])
-                if tkey in need_tex:
-                    continue
-                if _tex_matches_char_id(trec, char_full_low, cid_low):
-                    need_tex[tkey] = trec
-                    extra_found += 1
-            if not need_tex and extra_found == 0:
-                parent_cid = _derive_parent_char_id(cid)
-                if parent_cid:
-                    pcid_low = parent_cid.lower()
-                    for trec in mat_ctx.get("textures", []):
-                        tkey = (trec["file"], trec["fname"], trec["pid"])
-                        if tkey not in need_tex and _tex_matches_char_id(trec, "", pcid_low):
-                            need_tex[tkey] = trec
-            if getattr(args, "all_char_textures", False):
-                used_fallback_tag = "全角色散落"
-            elif need_tex:
-                used_fallback_tag = "按角色编号兜底"
-
-    tex_dir = output_path(out_dir, "textures")
-    tex_files = {}
-    tex_pool_rels = []
-    image_stats = {}
-    if need_tex:
-        tex_dir.mkdir(parents=True, exist_ok=True)
-        used_tnames = set()
-        tex_jobs = []
-        reused_cnt = 0
-        tex_cache = mat_ctx.setdefault("exported_tex_cache", {})
-        png_cl = 0 if getattr(args, "fast_png", False) else 1
-        for tkey, trec in need_tex.items():
-            base_tn = safe_name(trec["name"] or f"tex_{trec['pid']}")
-            fn = base_tn
-            if fn in used_tnames:
-                fn = f"{base_tn}_{abs(trec['pid'])}"
-            used_tnames.add(fn)
-            rel = f"textures/{fn}.png"
-            dst_p = str(output_file(out_dir, rel, allow_hardlink=True))
-            cached = tex_cache.get(tkey)
-            if cached and os.path.isfile(cached["path"]):
-                try:
-                    if os.path.abspath(cached["path"]) != os.path.abspath(dst_p):
-                        if os.path.exists(dst_p):
-                            os.remove(dst_p)
-                        try:
-                            os.link(cached["path"], dst_p)
-                        except OSError:
-                            shutil.copyfile(cached["path"], dst_p)
-                    res = cached["meta"]
-                    tex_files[tkey] = {"file": rel, **res}
-                    tex_pool_rels.append(rel)
-                    if isinstance(res.get("stats"), dict):
-                        image_stats[rel] = res["stats"]
-                    reused_cnt += 1
-                    continue
-                except Exception:
-                    pass
-            # A prior run may have linked this filename to another variant. Replace
-            # the directory entry rather than writing through the old hardlink.
-            dst = Path(dst_p)
-            if dst.exists() and dst.stat().st_nlink > 1:
-                dst.unlink()
-            tex_jobs.append((tkey, trec, dst_p, rel))
-
-        ok_cnt = reused_cnt
-        if tex_jobs:
-            tex_res = pmap(pool, t_export_texture, [(r["file"], r["fname"], r["pid"], fp, png_cl) for _, r, fp, _ in tex_jobs])
-            for (tkey, _, dst_p, rel), res in zip(tex_jobs, tex_res):
-                if not res.get("error"):
-                    tex_files[tkey] = {"file": rel, **res}
-                    tex_pool_rels.append(rel)
-                    if isinstance(res.get("stats"), dict):
-                        image_stats[rel] = res["stats"]
-                    tex_cache[tkey] = {"path": dst_p, "meta": res}
-                    ok_cnt += 1
-        mode_tag = used_fallback_tag or "仅材质引用"
-        reuse_note = f", 硬链接复用 {reused_cnt}" if reused_cnt else ""
-        log(f"      [材质] 已读取 {len(parsed_mats)} 个 Material，导出 {ok_cnt}/{len(need_tex)} 张 Texture2D ({mode_tag}{reuse_note})")
-    else:
-        log(f"      [材质] 已读取 {len(parsed_mats)} 个 Material，未发现材质引用贴图（已跳过全库扫图以防写满磁盘）")
-
-    mat_manifest = {}
-    for key, md in parsed_mats.items():
-        mname = md["name"] or f"mat_{md['pid']}"
-        tex_out = {}
-        for prop, (te, tkey) in mat_tex_resolved.get(key, {}).items():
-            tf = tex_files.get(tkey)
-            if tf:
-                tex_out[prop] = {
-                    "file": tf["file"],
-                    "scale": te["scale"],
-                    "offset": te["offset"],
-                    "wrap_u": tf["wrap_u"],
-                    "wrap_v": tf["wrap_v"],
-                    "stats": tf.get("stats"),
-                }
-        mat_manifest[mname] = {
-            "shader_keywords": md["keywords"],
-            "is_fur": _detect_is_fur(mname, md),
-            "tex_envs": tex_out,
-            "floats": md["floats"],
-            "colors": md["colors"],
-        }
-
-    for p_mats in part_mat_names.values():
-        for mname, _ in p_mats:
-            mat_manifest.setdefault(mname, {
-                "shader_keywords": [],
-                "is_fur": bool(re.search(r"(?:^|[_\-\s])(fur|shell|hair|fluff)(?:$|[_\-\s0-9])", mname, re.I)),
-                "tex_envs": {},
-                "floats": {},
-                "colors": {},
-            })
-
-    Path(out_dir).mkdir(parents=True, exist_ok=True)
-    with open(output_file(out_dir, "materials.json"), "w", encoding="utf-8") as _mf:
-        json.dump({"character": char, "materials": mat_manifest, "texture_pool": tex_pool_rels, "image_stats": image_stats},
-                  _mf, ensure_ascii=False, indent=1)
-    return part_mat_names
 
 
 # =========================================================================== #
 # 单个变体的重建：骨架 + 层级 + 网格/蒙皮 + 动画 -> GLB
 # =========================================================================== #
-def build_variant(args, char, vh, skel_parts, sel_recs, probes, clips, app, decoded, tos, plat, mat_ctx, pool, out_dir, log):
+def build_variant(args, char, vh, skel_parts, sel_recs, probes, clips, app, decoded, tos, plat, pool, out_dir, log):
     tag = f"{safe_name(char)}_{vh}"
 
     # ---- 骨架：该变体全部 LOD0 部件的骨骼并集（与所选 LOD 无关，LOD 部件只引用其子集） ----
@@ -1550,7 +883,7 @@ def build_variant(args, char, vh, skel_parts, sel_recs, probes, clips, app, deco
                 H.append(h)
     n = len(H)
     hidx = {h: i for i, h in enumerate(H)}
-    W = np.stack([Wd[h] for h in H]) if H else np.zeros((0, 4, 4))
+    W = np.stack([Wd[h] for h in H])
     base = skel_parts[0]
     for r in skel_parts[1:]:                                 # 不同部件的网格空间可能有微小平移，统计一下
         diffs = [np.linalg.inv(bp)[:3, 3] - Wd[h][:3, 3] for h, bp in zip(r["bones"], r["bindpose"]) if h in Wd]
@@ -1582,8 +915,8 @@ def build_variant(args, char, vh, skel_parts, sel_recs, probes, clips, app, deco
     rm_stat, rm_clips = Counter(), set()
 
     # ---- 骨骼缩放：BindPose 里有非单位缩放的骨骼（如眼球骨骼 0.01 倍） ----
-    ws3 = np.linalg.norm(W[:, :3, :3], axis=1) if n else np.zeros((0, 3))
-    wsu = ws3.mean(1) if n else np.zeros(0)
+    ws3 = np.linalg.norm(W[:, :3, :3], axis=1)                 # 每块骨骼世界矩阵三列的长度
+    wsu = ws3.mean(1)
     scaled_idx = [i for i in range(n) if np.abs(ws3[i] - 1).max() > 1e-3]
     nonuni = [i for i in scaled_idx if (ws3[i].max() - ws3[i].min()) > 1e-3]
 
@@ -1596,15 +929,14 @@ def build_variant(args, char, vh, skel_parts, sel_recs, probes, clips, app, deco
         log(f"      [缩放] {len(scaled_idx)} 块骨骼的 BindPose 带缩放（例 {[(H[i], round(float(wsu[i]), 4)) for i in scaled_idx[:3]]}），"
             "已按等比缩放还原为单位骨骼：蒙皮结果不变，动画里的平移/缩放按比例换算"
             + (f"；其中 {len(nonuni)} 块为非等比缩放，精度可能下降" if nonuni else ""))
-    Wu = np.stack([_unit(W[i]) for i in range(n)]) if n else np.zeros((0, 4, 4))
+    Wu = np.stack([_unit(W[i]) for i in range(n)])             # 单位缩放版本，供 glTF/Blender 使用
     for P in parts:
         P["bindpose"] = [np.linalg.inv(_unit(np.linalg.inv(bp))) for bp in P["bindpose"]]
 
     # ---- 骨骼名 / 路径表 ----
     hash2path = dict(tos)
     if args.names:
-        with open(args.names, encoding="utf-8") as _nf:
-            nm = json.load(_nf)
+        nm = json.load(open(args.names, encoding="utf-8"))
         if isinstance(nm, list):
             for p in nm:
                 parts_ = p.strip("/").split("/")
@@ -1625,7 +957,7 @@ def build_variant(args, char, vh, skel_parts, sel_recs, probes, clips, app, deco
     for h, p in path_of.items():
         path2hash.setdefault(p, h)
     cover = sum(1 for h in H if h in path_of) / max(n, 1)
-    use_tos = (n > 0) and (not args.no_tos) and cover >= 0.8
+    use_tos = (not args.no_tos) and cover >= 0.8
 
     # ---- 层级 ----
     samples = [probes[i]["sample"] for i in app]
@@ -1634,18 +966,7 @@ def build_variant(args, char, vh, skel_parts, sel_recs, probes, clips, app, deco
     n_skin = n
     guessed, ties = set(), 0
     Hn, is_extra = list(H), [False] * n
-    if n == 0:
-        log("[3/6] 无骨骼静态网格，跳过骨架与动画层级构建")
-        nn = 0
-        parent = np.zeros(0, np.int64)
-        conf = np.zeros(0)
-        Wn = np.zeros((0, 4, 4))
-        wsu_n = np.zeros(0)
-        roots = []
-        verified = 0
-        WP = {}
-        samples_for_wp = []
-    elif use_tos:
+    if use_tos:
         log(f"[3/6] 用 Avatar(TOS) 路径还原骨骼层级（{cover * 100:.0f}% 的骨骼有路径，{len(app)} 个动画可用）…")
         idx = {h: i for i, h in enumerate(Hn)}
 
@@ -1781,11 +1102,10 @@ def build_variant(args, char, vh, skel_parts, sel_recs, probes, clips, app, deco
         wsu_n = wsu
         roots = [i for i in range(n) if parent[i] < 0]
         samples_for_wp = samples
-    if n > 0:
-        log(f"      层级: {'TOS 路径' if use_tos else '动画验证'} {verified} 条"
-            + ("" if use_tos else f" | 几何猜测 {len(guessed)} 条(约70%准确，已在 skeleton.json 标记 guessed)")
-            + f" | 根节点 {len(roots)} 个" + ("" if use_tos else f" | 位置并列经旋转裁决 {ties} 处 | 低置信度(<50%) {int(((conf > 0) & (conf < 0.5)).sum())} 块"))
-    if n > 0 and not use_tos:
+    log(f"      层级: {'TOS 路径' if use_tos else '动画验证'} {verified} 条"
+        + ("" if use_tos else f" | 几何猜测 {len(guessed)} 条(约70%准确，已在 skeleton.json 标记 guessed)")
+        + f" | 根节点 {len(roots)} 个" + ("" if use_tos else f" | 位置并列经旋转裁决 {ties} 处 | 低置信度(<50%) {int(((conf > 0) & (conf < 0.5)).sum())} 块"))
+    if not use_tos:
         orphan = [r for r in roots if H[r] in pos_tracked]
         if len(roots) > 1 and len(orphan) > 1:
             log(f"      [警告] 有 {len(orphan)} 个带动画的根骨骼，它们的真实父节点(如 Pelvis/Bip001)不在蒙皮骨骼里且没有 Avatar，"
@@ -1810,8 +1130,7 @@ def build_variant(args, char, vh, skel_parts, sel_recs, probes, clips, app, deco
         used.add(nm_)
         names.append(nm_)
     named = sum(1 for h in Hn if h in path_of)
-    if nn > 0:
-        log(f"      骨骼名: 已还原 {named}/{nn}" + ("" if named else "（包内无 Avatar/Prefab，使用 Bone_<哈希> 命名；可用 --names / --tos-json 提供）"))
+    log(f"      骨骼名: 已还原 {named}/{nn}" + ("" if named else "（包内无 Avatar/Prefab，使用 Bone_<哈希> 命名；可用 --names / --tos-json 提供）"))
 
     # ---- 静止局部变换；非 TOS 模式下根骨骼的“虚拟父节点” ----
     H, n, W, hidx = Hn, nn, Wn, {h: i for i, h in enumerate(Hn)}
@@ -1821,11 +1140,6 @@ def build_variant(args, char, vh, skel_parts, sel_recs, probes, clips, app, deco
     #      并让所有部件共用同一套 IBM(=骨架世界矩阵的逆)，各软件看到的静止姿态完全一致。 ----
     bake_info = {}
     for P in parts:
-        if not P["hashes"]:
-            bake_info[P["name"]] = {"shift_m": 0.0, "rot_dev": 0.0, "consistency": 0.0, "mirrored": False}
-            P["flip"] = False
-            P["bindpose"] = []
-            continue
         Ms = np.stack([W[hidx[h]] @ P["bindpose"][k] for k, h in enumerate(P["hashes"])])
         M = np.eye(4)
         M[:3, 3] = Ms[:, :3, 3].mean(0)
@@ -1873,14 +1187,10 @@ def build_variant(args, char, vh, skel_parts, sel_recs, probes, clips, app, deco
             Lr[:3, 3] = p0
             WP[r] = W[r] @ np.linalg.inv(Lr)
 
-    # ---- 解析并导出本变体各部件的材质与贴图 ----
-    out_dir = Path(out_dir)
-    part_mat_names = resolve_parts_materials(args, parts, mat_ctx, plat, out_dir, pool, log, char=char)
-
     # ------------------------------------------------------------------ #
     # 构建 glTF
     # ------------------------------------------------------------------ #
-    log("[4/6] 组装 glTF（骨骼 / 蒙皮 / BlendShape / UV / 顶点色）…")
+    log("[4/6] 组装 glTF（骨骼 / 蒙皮 / BlendShape）…")
     gl = Gltf()
     nodes, children = [], defaultdict(list)
     for i in range(n):
@@ -1891,13 +1201,11 @@ def build_variant(args, char, vh, skel_parts, sel_recs, probes, clips, app, deco
             children[int(parent[i])].append(i)
     for i, ch in children.items():
         nodes[i]["children"] = ch
-    materials, mat_idx_map, meshes_out, skins, scene_nodes = [], {}, [], [], []
-    top_idx = None
-    if n > 0:
-        top = {"name": "Armature", "children": roots}          # 名字尽量短：Blender/FBX 动作名上限 63 字符
-        nodes.append(top)
-        top_idx = len(nodes) - 1
-        scene_nodes.append(top_idx)
+    top = {"name": "Armature", "children": roots}          # 名字尽量短：Blender/FBX 动作名上限 63 字符
+    nodes.append(top)
+    top_idx = len(nodes) - 1
+
+    materials, meshes_out, skins, scene_nodes = [], [], [], [top_idx]
     mesh_node_of = {}
     for P in parts:
         attrs = {"POSITION": gl.add(to_gl_vec(P["pos"]), 34962, minmax=True)}
@@ -1907,37 +1215,23 @@ def build_variant(args, char, vh, skel_parts, sel_recs, probes, clips, app, deco
             uv = P["uv"].copy()
             uv[:, 1] = 1.0 - uv[:, 1]                       # Unity V 向上 -> glTF V 向下
             attrs["TEXCOORD_0"] = gl.add(uv, 34962)
-        if P.get("uv1") is not None:
-            uv1 = P["uv1"].copy()
-            uv1[:, 1] = 1.0 - uv1[:, 1]
-            attrs["TEXCOORD_1"] = gl.add(uv1, 34962)
-        if P.get("colors") is not None:
-            attrs["COLOR_0"] = gl.add(P["colors"].astype(np.float32), 34962)
         skinned = P["bw"] is not None and P["bi"] is not None and len(P["hashes"]) > 0
         if skinned:
             attrs["JOINTS_0"] = gl.add(P["bi"].astype(np.uint16), 34962)
             attrs["WEIGHTS_0"] = gl.add(P["bw"], 34962)
         targets = [{"POSITION": gl.add(to_gl_vec(mo["delta"]), 34962, minmax=True)} for mo in P["morphs"]]
-        plat_names = plat.get(P["mesh_name"]) or plat.get(re.sub(r"_LOD\d+", "", P["mesh_name"])) or []
-        resolved_names = part_mat_names.get(P["name"], [])
+        mat_names = plat.get(P["mesh_name"]) or plat.get(re.sub(r"_LOD\d+", "", P["mesh_name"])) or []
         prims = []
         for k, tri in enumerate(P["tris"]):
             if len(tri) == 0:
                 continue
             tri = tri if P.get("flip") else tri[:, [0, 2, 1]]       # X 镜像后翻转绕序（部件自身含镜像时再翻一次，等于不翻）
-            if k < len(resolved_names):
-                mname = resolved_names[k][0]
-            elif k < len(plat_names):
-                mname = plat_names[k]
-            else:
-                mname = f"{P['name']}_mat{k:02d}"
-            if mname not in mat_idx_map:
-                mat_idx_map[mname] = len(materials)
-                materials.append({"name": mname, "pbrMetallicRoughness": {"baseColorFactor": [0.8, 0.8, 0.8, 1.0],
-                                                                          "metallicFactor": 0.0, "roughnessFactor": 0.8},
-                                  "doubleSided": True})
+            mname = mat_names[k] if k < len(mat_names) else f"{P['name']}_mat{k:02d}"
+            materials.append({"name": mname, "pbrMetallicRoughness": {"baseColorFactor": [0.8, 0.8, 0.8, 1.0],
+                                                                      "metallicFactor": 0.0, "roughnessFactor": 0.8},
+                              "doubleSided": True})
             prim = {"attributes": attrs, "indices": gl.add(tri.reshape(-1).astype(np.uint32), 34963),
-                    "material": mat_idx_map[mname]}
+                    "material": len(materials) - 1}
             if targets:
                 prim["targets"] = targets
             prims.append(prim)
@@ -1956,7 +1250,7 @@ def build_variant(args, char, vh, skel_parts, sel_recs, probes, clips, app, deco
         scene_nodes.append(len(nodes) - 1)
         mesh_node_of[P["name"]] = len(nodes) - 1
 
-    doc = {"asset": {"version": "2.0", "generator": "uab_to_model.py"}, "scene": 0,
+    doc = {"asset": {"version": "2.0", "generator": "export_rigged_models.py"}, "scene": 0,
            "scenes": [{"name": tag, "nodes": scene_nodes}], "nodes": nodes,
            "meshes": meshes_out, "materials": materials}
     if skins:
@@ -1986,7 +1280,7 @@ def build_variant(args, char, vh, skel_parts, sel_recs, probes, clips, app, deco
             Jw[i] = Jw[int(parent[i])] @ Jw[i]
     worst = 0.0
     for P in parts:
-        if P["bw"] is None or not P["hashes"]:
+        if P["bw"] is None:
             continue
         ibm = np.stack([S_MIRROR @ bp @ S_MIRROR for bp in P["bindpose"]])
         jm = np.stack([Jw[hidx[h]] @ ibm[k] for k, h in enumerate(P["hashes"])])
@@ -2097,27 +1391,26 @@ def build_variant(args, char, vh, skel_parts, sel_recs, probes, clips, app, deco
            "verified": bool(parent[i] >= 0 and i not in guessed), "guessed": i in guessed,
            "confidence": round(float(conf[i]), 3),
            "world_pos_unity": [round(float(x), 5) for x in W[i][:3, 3]]} for i in range(n)]
-    with open(output_file(out_dir, "skeleton.json"), "w", encoding="utf-8") as _skf:
-        json.dump(sk, _skf, ensure_ascii=False, indent=1)
-    with open(output_file(out_dir, "names_template.json"), "w", encoding="utf-8") as _nmf:
-        json.dump({str(h): path_of.get(h, "") for h in H}, _nmf, ensure_ascii=False, indent=1)
-    with open(output_file(out_dir, "variant.json"), "w", encoding="utf-8") as _vf:
-        json.dump({"character": char, "variant_hash": vh, "lod": args.lod,
-                   "parts": {P["name"]: P["mesh_name"] for P in parts}, "bones": n,
-                   "hierarchy": {"source": "tos" if use_tos else "inferred", "verified": verified, "guessed": len(guessed),
-                                 "roots": len(roots), "extra_nodes": n - n_skin, "scaled_bones": len(scaled_idx)},
-                   "root_motion": {"mode": args.root_motion, "threshold_m": round(float(rm_thr), 3),
-                                   "clips_affected": len(rm_clips), "carriers": dict(rm_stat)},
-                   "part_offsets_baked": bake_info,
-                   "animations_applicable": len(app), "animations_written": len(anims),
-                   "rest_pose_max_error_m": worst}, _vf, ensure_ascii=False, indent=1)
+    json.dump(sk, open(output_file(out_dir, "skeleton.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    json.dump({str(h): path_of.get(h, "") for h in H}, open(output_file(out_dir, "names_template.json"), "w", encoding="utf-8"),
+              ensure_ascii=False, indent=1)
+    json.dump({"character": char, "variant_hash": vh, "lod": args.lod,
+               "parts": {P["name"]: P["mesh_name"] for P in parts}, "bones": n,
+               "hierarchy": {"source": "tos" if use_tos else "inferred", "verified": verified, "guessed": len(guessed),
+                             "roots": len(roots), "extra_nodes": n - n_skin, "scaled_bones": len(scaled_idx)},
+               "root_motion": {"mode": args.root_motion, "threshold_m": round(float(rm_thr), 3),
+                               "clips_affected": len(rm_clips), "carriers": dict(rm_stat)},
+               "part_offsets_baked": bake_info,
+               "animations_applicable": len(app), "animations_written": len(anims),
+               "rest_pose_max_error_m": worst}, open(output_file(out_dir, "variant.json"), "w", encoding="utf-8"),
+              ensure_ascii=False, indent=1)
     return {"glb": glb, "bones": n, "anims": len(anims), "guessed": len(guessed), "variant": vh, "tag": tag}
 
 
 # =========================================================================== #
 # 一个角色：发现变体 -> 选 LOD -> 适配动画 -> 逐变体构建
 # =========================================================================== #
-def run_char(args, char, meshes, clips, tos, plat, mat_ctx, pool, log):
+def run_char(args, char, meshes, clips, tos, plat, pool, log):
     if not meshes:
         log(f"[!] 角色 {char}: 没有找到 Mesh")
         return []
@@ -2133,15 +1426,8 @@ def run_char(args, char, meshes, clips, tos, plat, mat_ctx, pool, log):
         all_by[(part, lod)].append(rec)
         if lod == 0:
             lod0[h][part] = rec
-    if not lod0 and all_by:
-        anchor_lod = min(l for (_, l) in all_by)
-        for (p, l), rs in all_by.items():
-            if l == anchor_lod:
-                for rec in rs:
-                    lod0[rec["hash"]][p] = rec
-        log(f"      [提示] 资产 {char} 无 LOD0 网格，已改用 LOD{anchor_lod} 作为基准变体")
     if not lod0:
-        log(f"[!] 角色 {char}: 没有可用的 Mesh（无法确定变体）")
+        log(f"[!] 角色 {char}: 没有 LOD0 的 Mesh（无法确定变体）")
         return []
     variants = sorted(lod0)
     if args.variant:
@@ -2163,46 +1449,30 @@ def run_char(args, char, meshes, clips, tos, plat, mat_ctx, pool, log):
     if args.list_variants:
         return []
 
-    # ---- 动画：按需剪枝后再探测，各变体各自判定适配 ----
+    # ---- 动画：探测一次，各变体各自判定适配 ----
+    log(f"[2/6] 探测 {len(clips)} 个动画 …")
+    probes = pmap(pool, t_probe_clip, [(c["file"], c["fname"], c["pid"]) for c in clips])
+    for c, p in zip(clips, probes):
+        if p.get("error"):
+            log(f"      [跳过 clip] {c['name']}: {p['error']}")
     pat = re.compile(args.clips) if args.clips else None
-    all_var_bones = set().union(*[set(r["bones"]) for v in variants for r in lod0[v].values()])
-    tos_cover = (sum(1 for h in all_var_bones if h in tos) / len(all_var_bones)) if all_var_bones else 1.0
-    tos_ready = (not args.no_tos) and (len(all_var_bones) == 0 or tos_cover >= 0.8)
-
-    if args.no_anim and (len(all_var_bones) == 0 or tos_ready or args.no_guess):
-        log(f"[2/6] 跳过动画探测（--no-anim 且{'无骨骼' if not all_var_bones else 'Avatar(TOS) 覆盖完整' if tos_ready else '--no-guess'}）")
-        probes = []
-        plan = {v: [] for v in variants}
-        decoded = {}
-    else:
-        probe_clips = clips
-        if pat is not None and tos_ready:
-            probe_clips = [c for c in clips if pat.search(c["name"])]
-            log(f"[2/6] 按 --clips 预过滤后探测 {len(probe_clips)}/{len(clips)} 个动画 …")
-        else:
-            log(f"[2/6] 探测 {len(probe_clips)} 个动画 …")
-        clips = probe_clips
-        probes = pmap(pool, t_probe_clip, [(c["file"], c["fname"], c["pid"]) for c in clips])
-        for c, p in zip(clips, probes):
-            if p.get("error"):
-                log(f"      [跳过 clip] {c['name']}: {p['error']}")
-        plan = {}
-        for v in variants:
-            skel = set().union(*[set(r["bones"]) for r in lod0[v].values()])
-            app = [i for i, p in enumerate(probes) if not p.get("error") and applicable_clip(p["binds"], skel)]
-            plan[v] = app
-            log(f"  变体 {v:>12d}: 适配动画 {len(app)}/{len(clips)} 个")
-            miss = [(clips[i]["name"], len(p["binds"] & skel), len(p["binds"])) for i, p in enumerate(probes)
-                    if not p.get("error") and i not in set(app)]
-            if miss:
-                miss_pat = re.compile(r"^(?:Ani_)?[A-Za-z]+_\d+_")
-                log("      不适配: " + ", ".join(f"{miss_pat.sub('', n)}(命中{h}/{t}轨道)" for n, h, t in miss[:6])
-                    + (f" 等 {len(miss)} 个" if len(miss) > 6 else ""))
-        need = sorted({i for v in variants for i in plan[v] if pat is None or pat.search(clips[i]["name"])}) if not args.no_anim else []
-        if need:
-            log(f"      解码 {len(need)} 个动画曲线（{args.fps:g} fps）…")
-        res = pmap(pool, t_decode_clip, [(clips[i]["file"], clips[i]["fname"], clips[i]["pid"], args.fps) for i in need])
-        decoded = dict(zip(need, res))
+    plan = {}
+    for v in variants:
+        skel = set().union(*[set(r["bones"]) for r in lod0[v].values()])
+        app = [i for i, p in enumerate(probes) if not p.get("error") and applicable_clip(p["binds"], skel)]
+        plan[v] = app
+        log(f"  变体 {v:>12d}: 适配动画 {len(app)}/{len(clips)} 个")
+        miss = [(clips[i]["name"], len(p["binds"] & skel), len(p["binds"])) for i, p in enumerate(probes)
+                if not p.get("error") and i not in set(app)]
+        if miss:
+            miss_pat = re.compile(r"^(?:Ani_)?[A-Za-z]+_\d+_")
+            log("      不适配: " + ", ".join(f"{miss_pat.sub('', n)}(命中{h}/{t}轨道)" for n, h, t in miss[:6])
+                + (f" 等 {len(miss)} 个" if len(miss) > 6 else ""))
+    need = sorted({i for v in variants for i in plan[v] if pat is None or pat.search(clips[i]["name"])}) if not args.no_anim else []
+    if need:
+        log(f"      解码 {len(need)} 个动画曲线（{args.fps:g} fps）…")
+    res = pmap(pool, t_decode_clip, [(clips[i]["file"], clips[i]["fname"], clips[i]["pid"], args.fps) for i in need])
+    decoded = dict(zip(need, res))
 
     outs = []
     for v in variants:
@@ -2221,7 +1491,7 @@ def run_char(args, char, meshes, clips, tos, plat, mat_ctx, pool, log):
             continue
         log(f"[1/6] 部件(LOD{args.lod}): " + ", ".join(f"{p}[{r['hash']}]" for p, r in sorted(sel.items())))
         out_dir = output_path(args.output, f"{safe_name(char)}_{v}")
-        r_ = build_variant(args, char, v, skel_parts, sel, probes, clips, plan[v], decoded, tos, plat, mat_ctx, pool, out_dir, log)
+        r_ = build_variant(args, char, v, skel_parts, sel, probes, clips, plan[v], decoded, tos, plat, pool, out_dir, log)
         if r_:
             outs.append(r_)
     return outs
@@ -2232,234 +1502,55 @@ def run(args, log):
     if not tokens and not args.list_characters:
         sys.exit("[!] 请用 -c 指定角色，例如 -c Parmon_10583（编号）、-c Parmon（整个系列）、-c all；"
                  "不确定时先用 --list-characters 查看包里有哪些角色")
-    jobs = min(os.cpu_count() or 1, 16) if args.jobs == 0 else max(1, args.jobs)
+    jobs = (os.cpu_count() or 1) if args.jobs == 0 else max(1, args.jobs)
     pool = ProcessPoolExecutor(max_workers=jobs) if jobs > 1 else None
     outs = []
     try:
         files = list_bundles(args.inputs, use_sniff=not args.no_sniff)
-        log(f"[*] 脚本版本: {SCRIPT_VERSION} [标准高速版] | 压缩缓存v4 + 贴图硬链接去重 + Blender常驻批处理")
         log(f"[*] 发现 {len(files)} 个 bundle | 并行进程 {jobs}")
 
-        def parent_id(tok):                                   # Parmon_1058301 -> Parmon_10583（仅限 6 位及以上衍生编号）
-            m = re.match(r"^([A-Za-z]+_)(\d+)", tok)
+        def parent_id(tok):                                   # Parmon_1058301 -> Parmon_10583（衍生角色的本体编号）
+            m = re.match(r"^([A-Za-z]+_\d+)", tok)
             if not m:
                 return None
-            return _derive_parent_char_id(f"{m.group(1)}{m.group(2)}")
+            idt = m.group(1)
+            p = re.sub(r"\d{2}$", "", idt)
+            return p if p != idt and re.search(r"\d$", p) else None
         # 扫描用的 token：请求的 + 其本体编号（只为借用动画）+ --anim-from
         scan_tokens = list(dict.fromkeys(tokens + [parent_id(t) for t in tokens if parent_id(t)] +
                                          ([args.anim_from] if args.anim_from else [])))
-
-        # ---- 本地压缩索引缓存 (.uab_scan_cache.zlib, version=4；兼容回读旧 json) ----
-        zcache_file = None if args.no_cache else output_file(args.output, ".uab_scan_cache.zlib")
-        legacy_cache = None if args.no_cache else output_file(args.output, ".uab_scan_cache.json")
-        cached_files = {}
-        if zcache_file is not None and zcache_file.is_file():
-            try:
-                cobj = json.loads(zlib.decompress(zcache_file.read_bytes()).decode("utf-8"))
-                if cobj.get("version") == 4 and isinstance(cobj.get("files"), dict):
-                    cached_files.update(cobj["files"])
-            except Exception:
-                pass
-        if not cached_files and legacy_cache is not None and legacy_cache.is_file():
-            try:
-                cobj = json.loads(legacy_cache.read_text(encoding="utf-8"))
-                if cobj.get("version") in (3, 4) and isinstance(cobj.get("files"), dict):
-                    cached_files.update(cobj["files"])
-            except Exception:
-                pass
-
-        scans = [None] * len(files)
-        uncached_idx = []
-        file_stats = {}
-        for idx, f in enumerate(files):
-            ap = os.path.abspath(f)
-            try:
-                st = os.stat(f)
-                sig = (int(st.st_size), int(getattr(st, "st_mtime_ns", int(st.st_mtime * 1e9))))
-            except Exception:
-                sig = None
-            file_stats[ap] = sig
-            ent = cached_files.get(ap) if (not getattr(args, "no_cache", False) and sig is not None) else None
-            if ent and ent.get("size") == sig[0] and ent.get("mtime_ns") == sig[1] and isinstance(ent.get("data"), dict):
-                scans[idx] = ent["data"]
-            else:
-                uncached_idx.append(idx)
-
-        if uncached_idx:
-            new_scans = pmap(pool, t_scan_bundle_index, [(files[idx],) for idx in uncached_idx])
-            for idx, sc in zip(uncached_idx, new_scans):
-                scans[idx] = sc
-                ap = os.path.abspath(files[idx])
-                sig = file_stats.get(ap)
-                if not sc.get("error") and sig is not None:
-                    cached_files[ap] = {"size": sig[0], "mtime_ns": sig[1], "data": sc}
-            if zcache_file is not None:
-                zpayload = zlib.compress(
-                    json.dumps({"version": 4, "files": cached_files}, separators=(",", ":"), ensure_ascii=False).encode("utf-8"),
-                    level=1,
-                )
-                try:
-                    write_scan_cache(zcache_file, zpayload)
-                except OSError as exc:
-                    log(f"[!] 无法写入扫描索引缓存: {exc}")
-        if not getattr(args, "no_cache", False) and len(files) > 0:
-            log(f"    索引缓存命中 {len(files) - len(uncached_idx)}/{len(files)} 个 bundle")
-
+        scans = pmap(pool, t_scan, [(f, scan_tokens) for f in files])
         allchars, tos = Counter(), {}
-        by_dir = defaultdict(lambda: {"meshes": [], "clips": [], "match_tokens": set()})
-        externals, externals_low, externals_by_file = {}, {}, {}
-        mat_by_fname_pid, mat_by_fname_low_pid, mat_by_pid = {}, {}, {}
-        mat_by_name, mat_by_name_low = defaultdict(list), defaultdict(list)
-        tex_by_fname_pid, tex_by_fname_low_pid, tex_by_pid = {}, {}, {}
-        all_textures, all_avatars, all_renderers = [], [], []
-        asset_char_files = set()
+        by_dir = defaultdict(lambda: {"meshes": [], "clips": []})
         for sc in scans:
-            if not sc or sc.get("error"):
-                if sc:
-                    log(f"  [跳过] {os.path.basename(sc['file'])}: {sc['error']}")
+            if sc["error"]:
+                log(f"  [跳过] {os.path.basename(sc['file'])}: {sc['error']}")
                 continue
-            sc_file = sc["file"]
-            allchars.update(sc.get("chars", {}))
-            for fn, exts in (sc.get("externals") or {}).items():
-                externals[fn] = exts
-                externals_low[fn.lower()] = exts
-                externals_by_file[(sc_file, fn)] = exts
-            for mr in sc.get("materials", []):
-                mat_by_fname_pid[(mr["fname"], mr["pid"])] = mr
-                mat_by_fname_low_pid[(mr["fname"].lower(), mr["pid"])] = mr
-                mat_by_pid.setdefault(mr["pid"], mr)
-                if mr["name"]:
-                    mat_by_name[mr["name"]].append(mr)
-                    mat_by_name_low[mr["name"].lower()].append(mr)
-                if pick_char_dir(tokens, (mr.get("container") or "").split("/")):
-                    asset_char_files.add(sc_file)
-            for tr in sc.get("textures", []):
-                tex_by_fname_pid[(tr["fname"], tr["pid"])] = tr
-                tex_by_fname_low_pid[(tr["fname"].lower(), tr["pid"])] = tr
-                tex_by_pid.setdefault(tr["pid"], tr)
-                all_textures.append(tr)
-            for av in sc.get("avatars", []):
-                all_avatars.append(av)
-                if pick_char_dir(tokens, (av.get("container") or "").split("/")):
-                    asset_char_files.add(sc_file)
-            all_renderers.extend(sc.get("renderers", []))
-            for m in sc.get("meshes", []):
-                hit = pick_char_dir(scan_tokens, m.get("segs", []), m.get("name", "")) if scan_tokens else None
-                if hit is not None:
-                    by_dir[hit[1]]["meshes"].append({**m, "char_dir": hit[1]})
-                    by_dir[hit[1]]["match_tokens"].add(hit[0].lower())
-            for c in sc.get("clips", []):
-                hit = pick_char_dir(scan_tokens, c.get("segs", [])) if scan_tokens else None
-                if hit is not None:
-                    by_dir[hit[1]]["clips"].append({**c, "char_dir": hit[1]})
-                    by_dir[hit[1]]["match_tokens"].add(hit[0].lower())
-
+            allchars.update(sc["chars"])
+            tos.update(sc["tos"])
+            for m in sc["meshes"]:
+                by_dir[m["char_dir"]]["meshes"].append(m)
+            for c in sc["clips"]:
+                by_dir[c["char_dir"]]["clips"].append(c)
+        if args.tos_json:
+            extra = json.load(open(args.tos_json, encoding="utf-8"))
+            tos.update({int(k): str(v) for k, v in extra.items() if v})
         if args.list_characters:
-            log("\n包里发现的角色/资产目录（按 Mesh 数量）:")
+            log("\n包里发现的角色目录（按 Mesh 数量）:")
             for c, k in allchars.most_common():
                 log(f"  {c:32s} Mesh {k}")
             return 0
 
-        # 请求的目标目录：既匹配带数字编号的角色目录，也保留道具等无编号资产的独立子目录
-        tok_lows = {t.lower() for t in tokens}
+        # 请求的角色目录（char_dir）：Mesh 命中 token 规则的目录
         want_dirs = []
         for d, v in sorted(by_dir.items()):
-            if v["meshes"] and (bool(v["match_tokens"] & tok_lows) or any(token_match(t, d) for t in tokens)):
+            if v["meshes"] and any(token_match(t, d) for t in tokens):
                 want_dirs.append(d)
         if not want_dirs:
             near = [k for k, _ in allchars.most_common()][:10]
-            log(f"[!] 没有找到匹配 {tokens} 的角色或资产目录；示例: {near or '无'}（--list-characters 可查看全部）")
+            log(f"[!] 没有找到匹配 {tokens} 的角色目录；包里的角色目录示例: {near or '无'}（--list-characters 可查看全部）")
             return 1
-        log(f"[*] 将处理 {len(want_dirs)} 个资产目录: {', '.join(want_dirs[:12])}" + (" …" if len(want_dirs) > 12 else ""))
-
-        target_mesh_files = {m["file"] for d in want_dirs for m in by_dir[d]["meshes"]}
-        target_fnames = {m["fname"] for d in want_dirs for m in by_dir[d]["meshes"] if m.get("fname")}
-        target_fnames_low = {f.lower() for f in target_fnames}
-        target_fnames_stem_low = {f.lower().rsplit(".", 1)[0] for f in target_fnames}
-        rel_bundle_files = target_mesh_files | asset_char_files
-
-        # ---- 按需读取目标角色 Avatar(TOS) ----
-        if not args.no_tos and all_avatars:
-            prio_avs, rest_avs = [], []
-            for av in all_avatars:
-                segs = (av.get("container") or "").split("/")
-                if av["file"] in target_mesh_files or any(token_match(t, s) for s in segs for t in scan_tokens):
-                    prio_avs.append(av)
-                else:
-                    rest_avs.append(av)
-            av_src = prio_avs or rest_avs
-            if av_src:
-                av_by_file = defaultdict(list)
-                for av in av_src:
-                    av_by_file[av["file"]].append((av["file"], av["fname"], av["pid"]))
-                for td in pmap(pool, t_read_avatars, [(items,) for items in av_by_file.values()]):
-                    tos.update(td)
-            if not tos and not args.tos_json and prio_avs and rest_avs:
-                av_by_file = defaultdict(list)
-                for av in rest_avs:
-                    av_by_file[av["file"]].append((av["file"], av["fname"], av["pid"]))
-                for td in pmap(pool, t_read_avatars, [(items,) for items in av_by_file.values()]):
-                    tos.update(td)
-
-        if args.tos_json:
-            with open(args.tos_json, encoding="utf-8") as _tf:
-                extra = json.load(_tf)
-            tos.update({int(k): str(v) for k, v in extra.items() if v})
-
-        # ---- 按需读取目标角色 Renderer（绑定 Mesh -> Material） ----
-        rend_by_mesh, rend_by_mesh_low, rend_by_mesh_pid = {}, {}, {}
-        if not args.no_textures and not args.list_variants and all_renderers:
-            rel_renderers = []
-            for rr in all_renderers:
-                if rr["file"] in rel_bundle_files:
-                    rel_renderers.append(rr)
-                    continue
-                exts = (externals_by_file.get((rr["file"], rr["fname"]))
-                        or externals.get(rr["fname"])
-                        or externals_low.get(rr["fname"].lower(), []))
-                if any((ext.lower() in target_fnames_low or ext.lower().rsplit(".", 1)[0] in target_fnames_stem_low) for ext in exts if ext):
-                    rel_renderers.append(rr)
-                    continue
-                segs = (rr.get("container") or "").split("/")
-                if any(token_match(t, s) for s in segs for t in tokens):
-                    rel_renderers.append(rr)
-            if rel_renderers:
-                r_by_file = defaultdict(list)
-                for rr in rel_renderers:
-                    r_by_file[rr["file"]].append((rr["file"], rr["fname"], rr["pid"], rr.get("container", "")))
-                for chunk in pmap(pool, t_read_renderers, [(items,) for items in r_by_file.values()]):
-                    for rr in chunk:
-                        mfid, mpid = rr["mesh"]
-                        mfname = rr["fname"]
-                        if mfid > 0:
-                            exts = (externals_by_file.get((rr["file"], rr["fname"]))
-                                    or externals.get(rr["fname"])
-                                    or externals_low.get(rr["fname"].lower(), []))
-                            if mfid - 1 < len(exts) and exts[mfid - 1]:
-                                mfname = exts[mfid - 1]
-                        rend_by_mesh[(mfname, mpid)] = rr
-                        rend_by_mesh_low[(mfname.lower(), mpid)] = rr
-                        if "." in mfname:
-                            rend_by_mesh_low[(mfname.lower().rsplit(".", 1)[0], mpid)] = rr
-                        rend_by_mesh_pid.setdefault(mpid, rr)
-
-        mat_ctx = {
-            "externals": externals,
-            "externals_low": externals_low,
-            "externals_by_file": externals_by_file,
-            "mat_lookup": {"externals": externals, "externals_low": externals_low, "externals_by_file": externals_by_file,
-                           "by_fname_pid": mat_by_fname_pid, "by_fname_low_pid": mat_by_fname_low_pid, "by_pid": mat_by_pid},
-            "tex_lookup": {"externals": externals, "externals_low": externals_low, "externals_by_file": externals_by_file,
-                           "by_fname_pid": tex_by_fname_pid, "by_fname_low_pid": tex_by_fname_low_pid, "by_pid": tex_by_pid},
-            "textures": all_textures,
-            "mat_by_name": mat_by_name,
-            "mat_by_name_low": mat_by_name_low,
-            "rend_by_mesh": rend_by_mesh,
-            "rend_by_mesh_low": rend_by_mesh_low,
-            "rend_by_mesh_pid": rend_by_mesh_pid,
-            "exported_tex_cache": {},
-        }
-
+        log(f"[*] 将处理 {len(want_dirs)} 个角色目录: {', '.join(want_dirs[:12])}" + (" …" if len(want_dirs) > 12 else ""))
         plat = load_platform_materials(args.platform)
         for d in want_dirs:
             v = by_dir[d]
@@ -2478,7 +1569,7 @@ def run(args, log):
                 log(f"\n[*] {d} 自带动画 {len(v['clips'])} 个，借用 {', '.join(src_dirs)} 的动画 {len(clips_c) - len(v['clips'])} 个"
                     "（衍生角色共用本体动画，按骨骼哈希匹配；仅驱动共有骨骼）")
             log(f"\n[*] 角色目录 {d}: Mesh {len(v['meshes'])} | AnimationClip {len(clips_c)} | Avatar(TOS) 骨骼名 {len(tos)} 条")
-            outs += run_char(args, d, v["meshes"], clips_c, tos, plat, mat_ctx, pool, log)
+            outs += run_char(args, d, v["meshes"], clips_c, tos, plat, pool, log)
     finally:
         if pool:
             pool.shutdown()
@@ -2487,19 +1578,21 @@ def run(args, log):
     if not outs:
         log("[!] 没有生成任何模型")
         return 1
-    if args.fbx or args.blend:
+    if args.fbx:
         bl = find_blender(args.blender)
         if not bl:
-            log("[Blender] 没找到 Blender：请安装 Blender 后用 --blender 指定路径")
-            if args.fbx:
-                return 2
-        else:
-            run_blender_batch(
-                outs, bl, log, fps=args.fps,
-                want_blend=args.blend, want_fbx=args.fbx,
-                pack_textures=args.pack_textures, verify=not args.no_verify,
-                compress_blend=getattr(args, "compress_blend", False), jobs=jobs,
-            )
+            log("[FBX] 没找到 Blender：请安装 Blender 后用 --blender 指定路径，或在 Blender 里 导入 glTF → 导出 FBX")
+            return 2
+
+        def conv(o):
+            buf = []
+            ok = to_fbx(o["glb"], bl, buf.append, fps=args.fps, verify=not args.no_verify)
+            return o, buf, ok
+        with ThreadPoolExecutor(max_workers=max(1, min(jobs, len(outs)))) as ex:
+            for o, buf, ok in ex.map(conv, outs):
+                log(f"\n[FBX] {o['tag']}:")
+                for line in buf:
+                    log("  " + line)
     log("\n===== 完成 =====")
     for o in outs:
         log(f"  {o['tag']:44s} 骨骼 {o['bones']:3d} 动画 {o['anims']:3d} 猜测父骨骼 {o['guessed']:2d}  {o['glb']}")
@@ -2511,13 +1604,13 @@ def main():
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     except Exception:
         pass
-    ap = argparse.ArgumentParser(description="从 Unity .uab 极速重建带骨骼/权重/动画/材质的角色模型 (GLB/BLEND/FBX)",
+    ap = argparse.ArgumentParser(description="从 Unity .uab 重建带骨骼/权重/动画的角色模型 (GLB/FBX)",
                                  formatter_class=argparse.RawDescriptionHelpFormatter,
                                  epilog=__doc__.split("示例", 1)[1])
     ap.add_argument("inputs", nargs="+", help=".uab 文件或目录（Mesh 包 + 动画包放一起即可）")
     ap.add_argument("-c", "--character", nargs="+", help="角色：编号(Parmon_10583)、系列(Parmon，处理该系列全部角色)、完整目录名(Parmon_10583_LeafSheep)或 all；可写多个")
     ap.add_argument("-o", "--output", default="./model_out", help="输出目录（每个变体一个子目录 <角色>_<变体后缀>）")
-    ap.add_argument("-j", "--jobs", type=int, default=0, help="并行进程数（默认 0=自动多核，上限 16）")
+    ap.add_argument("-j", "--jobs", type=int, default=1, help="并行进程数（默认 1；0 = 使用全部 CPU 核心）")
     ap.add_argument("--anim-from", help="借用另一个角色的动画，如 --anim-from Parmon_10583（默认：衍生角色自动借用编号去掉末两位的本体）")
     ap.add_argument("--list-characters", action="store_true", help="只列出包里发现的角色标识，不导出")
     ap.add_argument("--list-variants", action="store_true", help="只列出该角色的变体（按 LOD0 Mesh 后缀），不导出")
@@ -2536,22 +1629,12 @@ def main():
     ap.add_argument("--no-guess", action="store_true", help="不对无法用动画验证的骨骼做几何猜测（它们将作为根骨骼保持静止）")
     ap.add_argument("--names", help="骨骼名映射 JSON：{哈希: 名称} 或 路径列表 ['Bip001/Bip001 Pelvis', ...]")
     ap.add_argument("--platform", nargs="*", help="PlatformData JSON（文件/目录），用于给材质命名")
-    ap.add_argument("--no-textures", action="store_true", help="不提取 Material 参数与 Texture2D 贴图（纯模型/动画最快模式）")
-    ap.add_argument("--all-char-textures", action="store_true", help="导出同角色目录所有 Texture2D（默认仅导出材质实际引用的贴图以大幅提速）")
-    ap.add_argument("--no-cache", action="store_true", help="禁用 .uab_scan_cache.zlib 扫描索引磁盘缓存")
-    ap.add_argument("--fast-png", action="store_true", help="使用无压缩极速 PNG 写出贴图（体积更大但写盘最快）")
-    ap.add_argument("--tex-dir", help="额外手选贴图文件夹路径")
-    ap.add_argument("--blend", action="store_true", help="生成 Blender 工程文件 (.blend，需要 Blender)")
-    ap.add_argument("--compress-blend", action="store_true", help="对 .blend 启用 gzip 压缩（默认关闭以极大加速写盘）")
-    ap.add_argument("--pack-textures", action="store_true", help="保存 .blend/.fbx 时打包/内嵌贴图")
     ap.add_argument("--fbx", action="store_true", help="同时转出 FBX（需要 Blender）")
     ap.add_argument("--blender", help="Blender 可执行文件路径（默认从 PATH 查找）")
     ap.add_argument("--no-verify", action="store_true", help="转出 FBX 后不回读校验")
     ap.add_argument("--no-sniff", action="store_true", help="目录扫描时只按扩展名识别，不读文件头")
     args = ap.parse_args()
-    if args.list_characters or args.list_variants:
-        args.no_cache = True
-    else:
+    if not (args.list_characters or args.list_variants):
         try:
             args.output = str(separate_output(args.inputs, args.output))
         except (OSError, ValueError) as exc:

@@ -161,15 +161,18 @@ The v4.4/v4.5 exporters additionally accept:
 
 Omitted options keep the original exporters' defaults; explicit selections take precedence. `root_motion=all` is accepted only by traditional exporters, not the v5 Blender path.
 
-For safety, arbitrary local-file arguments such as `--tos-json`, `--names` and `--tex-dir`, plus debugging switches, are not exposed to the browser. Use the original scripts directly when you need them. The original command lines remain available:
+For safety, arbitrary local-file arguments such as `--tos-json`, `--names` and `--tex-dir`, plus debugging switches, are not exposed to the browser. The renamed command-line engines expose those advanced options directly:
 
 ```powershell
-python uab_to_model_v4.py .\CacheBundleFiles -c Parmon_10011 -o .\out --root-motion keep
-python -B aniimo/legacy.py --help
+python export_rigged_models.py .\CacheBundleFiles -c Parmon_10011 -o .\out --root-motion keep
+python extract_unity_assets.py .\CacheBundleFiles --find Parmon_10011
+python export_shellfur_models.py --help
+python export_optimized_models.py --help
+python -B aniimo/engine_runner.py --help
 python -B aniimo/pipeline/extract.py --help
 ```
 
-Legacy tasks submitted from the WebUI validate options and paths, redirect caches into the output workspace, then invoke the original exporter. Their environment contract is:
+Descriptive engine names follow their responsibilities: [extract_unity_assets.py](extract_unity_assets.py) dumps general Unity object types; [export_rigged_models.py](export_rigged_models.py) rebuilds rigged GLB/FBX models; [export_shellfur_models.py](export_shellfur_models.py) adds PBR and Shell Fur Blender output; and [export_optimized_models.py](export_optimized_models.py) builds the faster cache/PBR Blender workflow. The v5 WebUI pipelines are the default; the `assets`, `v4`, `v44` and `v45` workflows call these named engines through [aniimo/engine_runner.py](aniimo/engine_runner.py). Engine tasks validate options and paths, redirect caches into the output workspace, then invoke the selected engine. Their environment contract is:
 
 | Variable | Meaning |
 |---|---|
@@ -191,7 +194,7 @@ python -B aniimo/pipeline/index120_aligned.py
 
 Blender preserves root motion by default. Set `PARMON_ROOT=xz` for the in-place variant. Rebuilding by ID replaces that project's corresponding output, so save a copy of any project you edited by hand first. These environment variables are the same ones the job scheduler sets; the browser never executes a user-supplied command string.
 
-See [the original CLI notes](docs/ORIGINAL_CLI.md) and the repository's `*_command_usage.txt` files for the historical launch syntax. The v4, v4.4 and v4.5 scripts retain their model-format options while adding the path and cache containment described above.
+See [the CLI reference](docs/CLI_REFERENCE.md) for engine responsibilities, examples, outputs and safety rules. The model engines retain their model-format options while applying the path and cache containment described above. The old prefixed script and usage-text filenames were removed; their code and Git history remain available under the descriptive names.
 
 ## Outputs, recovery and security
 
@@ -235,7 +238,7 @@ aniimo/
   server.py                      Loopback HTTP/SSE server, token and file boundaries
   jobs.py                        Durable queue, process-group supervision and stage dispatch
   settings.py                    Path, platform and option validation; environment report
-  legacy.py                      Adapter for the original extractors and exporters
+  engine_runner.py               Validated adapter for the four descriptive export engines
   static/
     index.html                   Local workbench markup (localised at runtime)
     i18n.js                      English/Simplified Chinese interface dictionary and switch
@@ -255,10 +258,13 @@ aniimo/
     index120_aligned.py          Final project and action catalog indexes
     pipeline_paths.py            Project outputs and private intermediate location
 tests/test_webui.py              Local API, validation, queue and path tests
-docs/ORIGINAL_CLI.md             Archived original CLI introduction
+docs/CLI_REFERENCE.md            Engine names, options, examples and output rules
 docs/screenshots/                Browser screenshots used in both READMEs
 Aniimo_UI_Img_ResearchBook_Enter/  Original character illustrations
-uab_extract.py, uab_to_model*.py Original command-line tools and compatibility entry points
+extract_unity_assets.py          General Unity asset listing/export/find CLI
+export_rigged_models.py          Rigged GLB/FBX model builder
+export_shellfur_models.py        PBR and Shell Fur Blender model builder
+export_optimized_models.py       Faster cached Blender model builder
 ```
 
-The browser interface defaults to English and includes a complete Simplified Chinese switch in the top bar. Server-side validation, scheduler events and the v5 pipeline emit English messages. The archived v4/v4.4/v4.5 exporters are preserved as original compatibility tools and may still write their historical Chinese console messages. For a complete Simplified Chinese guide, see [README.zh-CN.md](README.zh-CN.md). The original repository's CLI code, illustrations and usage notes are retained; see [LICENSE](LICENSE) for the MIT licence and [the original CLI notes](docs/ORIGINAL_CLI.md) for historical usage. No game assets or user caches are included in this project.
+The browser interface defaults to English and includes a complete Simplified Chinese switch in the top bar. Server-side validation, scheduler events and the v5 pipeline emit English messages. The descriptive model engines are the former v4/v4.4/v4.5 implementations, renamed and rewired for their actual responsibilities; their internal historical console messages remain Chinese. For a complete Simplified Chinese guide, see [README.zh-CN.md](README.zh-CN.md). The repository's CLI code, illustrations and current usage notes are retained; see [LICENSE](LICENSE) for the MIT licence and [the CLI reference](docs/CLI_REFERENCE.md). No game assets or user caches are included in this project.

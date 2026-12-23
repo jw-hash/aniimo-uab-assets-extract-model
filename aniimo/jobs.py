@@ -20,7 +20,7 @@ def commands(config, blender):
     pipeline, opt = config['pipeline'], config['options']
     py = [sys.executable, '-B', '-u']
     if pipeline in LEGACY:
-        return [('legacy', [*py, str(ROOT / 'aniimo/legacy.py')])]
+        return [('legacy', [*py, str(ROOT / 'aniimo/engine_runner.py')])]
     tasks = []
     if pipeline in ('scan', 'export', 'platform', 'all'):
         stages = ['scan']

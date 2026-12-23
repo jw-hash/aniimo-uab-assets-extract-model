@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-uab_extract.py —— 基于 UnityPy 的 Unity AssetBundle (.uab/.ab/...) 资产提取工具
+extract_unity_assets.py —— 基于 UnityPy 的 Unity AssetBundle (.uab/.ab/...) 资产提取工具
 
 功能
   * 单文件或整个目录（递归）批量提取，输出到指定目录，并保留相对目录结构
@@ -19,10 +19,10 @@ uab_extract.py —— 基于 UnityPy 的 Unity AssetBundle (.uab/.ab/...) 资产
 依赖：pip install UnityPy        （可选：pip install tqdm 显示进度条）
 
 示例
-  python uab_extract.py cdata.uab -o ./out
-  python uab_extract.py ./Assetbundle -o ./out -j 4
-  python uab_extract.py ./Assetbundle -o ./out --types Mesh,Texture2D,MonoBehaviour,Avatar
-  python uab_extract.py ./Assetbundle --find Parmon_10583
+  python extract_unity_assets.py cdata.uab -o ./out
+  python extract_unity_assets.py ./Assetbundle -o ./out -j 4
+  python extract_unity_assets.py ./Assetbundle -o ./out --types Mesh,Texture2D,MonoBehaviour,Avatar
+  python extract_unity_assets.py ./Assetbundle --find Parmon_10583
 """
 from __future__ import annotations
 
@@ -41,7 +41,7 @@ from pathlib import Path
 
 if getattr(sys.flags, "safe_path", sys.flags.isolated):
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-from aniimo.legacy import output_file, output_path, safe_component, separate_output
+from aniimo.engine_runner import output_file, output_path, safe_component, separate_output
 
 try:
     import UnityPy
