@@ -20,7 +20,11 @@ def commands(config, blender):
     pipeline, opt = config['pipeline'], config['options']
     py = [sys.executable, '-B', '-u']
     if pipeline in LEGACY:
-        return [('legacy', [*py, str(ROOT / 'aniimo/engine_runner.py')])]
+        tasks = [('export_glb' if pipeline == 'glb' else 'engine', [*py, str(ROOT / 'aniimo/engine_runner.py')])]
+        if pipeline == 'glb':
+            _, project = job_config(config)
+            tasks.append(('verify_glb', [*py, str(SCRIPTS / 'verify_glb.py'), '--root', str(project), '--report', str(project / 'glb_report.json')]))
+        return tasks
     tasks = []
     if pipeline in ('scan', 'export', 'platform', 'all'):
         stages = ['scan']

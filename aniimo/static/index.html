@@ -43,6 +43,7 @@
           <header><span class="node-index">03</span><h2 id="scene-heading">处理场景</h2><span class="port" aria-hidden="true"></span></header>
           <div class="node-body">
             <fieldset class="scenarios"><legend class="sr-only">选择处理场景</legend>
+              <label class="scenario-feature"><input type="radio" name="pipeline" value="glb"><span><strong>Export GLB model</strong><small>Model · skeleton · animation</small></span></label>
               <label><input type="radio" name="pipeline" value="all" checked><span><strong>完整导出</strong><small>运行完整处理流程</small></span></label>
               <label><input type="radio" name="pipeline" value="scan"><span><strong>扫描资源</strong><small>检查输入与资源分布</small></span></label>
               <label><input type="radio" name="pipeline" value="export"><span><strong>模型导出</strong><small>导出模型资源</small></span></label>
@@ -50,16 +51,24 @@
               <label><input type="radio" name="pipeline" value="assets"><span><strong>通用资源</strong><small>按类型或关键词筛选</small></span></label>
               <label><input type="radio" name="pipeline" value="custom"><span><strong>更多流程</strong><small>指定单独阶段或版本</small></span></label>
             </fieldset>
+            <p id="glb-hint" class="hint glb-hint" role="status" hidden>One self-contained GLB per character with model, skeleton and animation. FBX, Blend and animation-skipping options are disabled for this workflow.</p>
             <div id="custom-scene" hidden><label for="custom-pipeline">具体流程</label><select id="custom-pipeline"><option value="platform">平台资源</option><option value="build">构建</option><option value="verify">验证</option><option value="catalog">生成目录</option><option value="v4">V4</option><option value="v44">V4.4</option><option value="v45">V4.5</option></select></div>
           </div>
         </section>
-        <section class="node green" aria-labelledby="chars-heading">
+        <section class="node green characters-node" aria-labelledby="chars-heading">
           <header><span class="node-index">04</span><h2 id="chars-heading">角色选择</h2><span class="port" aria-hidden="true"></span></header>
           <div class="node-body">
             <p class="hint">先读取索引，再选择需要处理的角色；留空表示不限制角色。</p>
             <div class="input-row"><input id="character-search" type="search" placeholder="按名称或 ID 搜索" aria-label="搜索角色"><button id="load-characters" type="button">读取角色</button></div>
             <div class="inline-actions char-actions"><button id="select-characters" type="button" disabled>选择可见</button><button id="clear-characters" type="button" disabled>清除选择</button><span id="character-count" role="status">未读取</span></div>
-            <div id="characters" class="characters"><p class="empty">尚无角色可显示</p></div>
+            <div class="char-view-toolbar">
+              <div id="char-view-toggle" class="view-toggle-group" role="group" aria-label="Character layout">
+                <button type="button" id="char-view-grid" class="view-toggle" aria-pressed="true" title="Switch to grid view"><span aria-hidden="true">▦</span><span>Grid view</span></button>
+                <button type="button" id="char-view-list" class="view-toggle" aria-pressed="false" title="Switch to list view"><span aria-hidden="true">☰</span><span>List view</span></button>
+              </div>
+              <label class="thumb-zoom" for="char-thumb-size"><span>Thumbnail size</span><input id="char-thumb-size" type="range" min="56" max="180" step="1" value="96" aria-label="Thumbnail size"><output id="char-thumb-size-value" for="char-thumb-size">96 px</output></label>
+            </div>
+            <div id="characters" class="characters grid-view" data-view="grid" role="group" aria-label="Character list"><p class="empty">尚无角色可显示</p></div>
           </div>
         </section>
         <section class="node orange wide" aria-labelledby="options-heading">

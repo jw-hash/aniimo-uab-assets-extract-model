@@ -10,9 +10,9 @@ import sys
 
 ROOT = Path(__file__).resolve().parent.parent
 MOBILE = bool(os.environ.get('TERMUX_VERSION') or sys.platform == 'android' or '/com.termux/' in sys.prefix)
-PIPELINES = ('scan', 'export', 'platform', 'build', 'actions', 'verify', 'catalog', 'all', 'assets', 'v4', 'v44', 'v45')
+PIPELINES = ('scan', 'export', 'platform', 'build', 'actions', 'verify', 'catalog', 'all', 'glb', 'assets', 'v4', 'v44', 'v45')
 BLENDER_PIPELINES = ('build', 'actions', 'verify', 'all')
-LEGACY = ('assets', 'v4', 'v44', 'v45')
+LEGACY = ('assets', 'v4', 'v44', 'v45', 'glb')
 TERMINAL = ('completed', 'failed', 'cancelled', 'interrupted')
 PLATFORMS = ('auto', 'windows', 'android')
 BOOLEANS = ('sniff', 'mesh_json', 'skip_existing', 'split', 'raw_fallback', 'fbx', 'no_anim', 'verify', 'render', 'sample',
@@ -104,6 +104,12 @@ def job_config(body):
         raise UserError('Removing all root motion is only available for traditional GLB/FBX exports.')
     if pipeline == 'assets' and opts.get('asset_mode') == 'find' and not opts.get('keyword', '').strip():
         raise UserError('Search mode requires a keyword.')
+    if pipeline == 'glb':
+        if opts.get('no_anim'):
+            raise UserError('Standalone GLB export includes animations; disable the Skip animations option.')
+        conflicts = [k for k in ('fbx', 'blend', 'shell_fur', 'fbx_bake_fur', 'pack_textures', 'compress_blend') if opts.get(k)]
+        if conflicts:
+            raise UserError('Standalone GLB export does not accept these options: ' + ', '.join(conflicts))
     return dict(input_dir=str(source), output_dir=str(dest), asset_platform=plat,
                 pipeline=pipeline, characters=list(dict.fromkeys(ids)), jobs=jobs, options=opts), project
 

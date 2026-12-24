@@ -3,6 +3,7 @@ import json
 from html.parser import HTMLParser
 from pathlib import Path
 import re
+import struct
 import sys
 from tempfile import TemporaryDirectory
 from threading import Thread
@@ -16,6 +17,7 @@ from aniimo.pipeline.pipeline_paths import output_paths
 from aniimo.pipeline.motion_sources import motion_group_ids
 from aniimo.server import Server
 from aniimo.settings import UserError, job_config
+from aniimo.pipeline.verify_glb import inspect_glb
 
 
 class WorkbenchTest(unittest.TestCase):
@@ -86,7 +88,7 @@ class WorkbenchTest(unittest.TestCase):
         self.assertEqual([key for key in keys if key not in translations], [])
 
     def test_export_engines_have_descriptive_names_and_resolve(self):
-        self.assertEqual(set(ENGINES), {'assets', 'v4', 'v44', 'v45'})
+        self.assertEqual(set(ENGINES), {'assets', 'v4', 'v44', 'v45', 'glb'})
         self.assertEqual(set(ENGINES.values()), {'extract_unity_assets.py', 'export_rigged_models.py',
                                                 'export_shellfur_models.py', 'export_optimized_models.py'})
         for name in ENGINES.values():
@@ -98,6 +100,59 @@ class WorkbenchTest(unittest.TestCase):
                    'ANIIMO_JOBS': '1', 'ANIIMO_PLATFORM': 'auto', 'ANIIMO_SNIFF': '1'}
             argv = command_from_env(env)
             self.assertEqual(Path(argv[argv.index('-u') + 1]).name, engine)
+
+    def test_standalone_glb_forces_model_skeleton_animation_output(self):
+        cfg, _ = job_config(dict(self.opts, pipeline='glb', options={}))
+        stages = commands(cfg, '')
+        self.assertEqual([name for name, _ in stages], ['export_glb', 'verify_glb'])
+        env = {'ANIIMO_INPUT': str(self.source), 'ANIIMO_OUTPUT': str(self.dest), 'ANIIMO_PIPELINE': 'glb',
+               'ANIIMO_OPTIONS': '{}', 'ANIIMO_JOBS': '1', 'ANIIMO_PLATFORM': 'auto', 'ANIIMO_SNIFF': '1'}
+        argv = command_from_env(env)
+        self.assertEqual(Path(argv[argv.index('-u') + 1]).name, 'export_optimized_models.py')
+        self.assertIn('--no-textures', argv)
+        self.assertIn('--root-motion=keep', argv)
+        for forbidden in ('--no-anim', '--blend', '--fbx', '--shell-fur'):
+            self.assertNotIn(forbidden, argv)
+        with self.assertRaises(UserError):
+            job_config(dict(self.opts, pipeline='glb', options={'no_anim': True}))
+
+    def test_glb_validator_checks_skin_and_animations(self):
+        import copy
+        def accessor(kind, component, count, view):
+            return {'type': kind, 'componentType': component, 'count': count, 'bufferView': view}
+        doc = {'asset': {'version': '2.0'}, 'buffers': [{'byteLength': 260}],
+               'bufferViews': [{'byteOffset': 0, 'byteLength': 260}],
+               'accessors': [accessor('VEC3', 5126, 3, 0), accessor('SCALAR', 5123, 3, 0),
+                             accessor('VEC4', 5126, 3, 0), accessor('VEC4', 5123, 3, 0),
+                             accessor('MAT4', 5126, 1, 0), accessor('SCALAR', 5126, 2, 0),
+                             accessor('VEC3', 5126, 2, 0)],
+               'nodes': [{'mesh': 0, 'skin': 0, 'name': 'body'}, {'name': 'root'}],
+               'meshes': [{'primitives': [{'attributes': {'POSITION': 0, 'JOINTS_0': 3, 'WEIGHTS_0': 2},
+                                          'indices': 1}]}],
+               'skins': [{'joints': [1], 'inverseBindMatrices': 4}],
+               'animations': [{'name': 'Idle', 'samplers': [{'input': 5, 'output': 6}],
+                               'channels': [{'sampler': 0, 'target': {'node': 1, 'path': 'translation'}}]}]}
+        def pack(model):
+            payload = json.dumps(model, separators=(',', ':')).encode()
+            payload += b' ' * (-len(payload) % 4)
+            raw = struct.pack('<4sII', b'glTF', 2, 20 + len(payload) + 268)
+            raw += struct.pack('<II', len(payload), 0x4E4F534A) + payload
+            return raw + struct.pack('<II', 260, 0x004E4942) + b'\0' * 260
+        path = self.root / 'sample.glb'
+        path.write_bytes(pack(doc))
+        report = inspect_glb(path)
+        self.assertEqual((report['meshes'], report['joints'], report['animations'], report['animation_channels']), (1, 1, 1, 1))
+        self.assertEqual(doc['buffers'][0]['byteLength'], 260)
+        bad = copy.deepcopy(doc)
+        bad['animations'][0]['channels'][0]['target']['node'] = 99
+        path.write_bytes(pack(bad))
+        with self.assertRaises(ValueError):
+            inspect_glb(path)
+        no_anim = copy.deepcopy(doc)
+        no_anim.pop('animations')
+        path.write_bytes(pack(no_anim))
+        with self.assertRaisesRegex(ValueError, 'no animation'):
+            inspect_glb(path)
 
     def test_queue_cancel_interrupt_and_replay(self):
         q = Jobs(self.root / 'state', '', start=False)

@@ -20,6 +20,7 @@ ENGINES = {
     "v4": "export_rigged_models.py",
     "v44": "export_shellfur_models.py",
     "v45": "export_optimized_models.py",
+    "glb": "export_optimized_models.py",
 }
 
 _BAD_COMPONENT = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
@@ -181,6 +182,18 @@ def command_from_env(env: Mapping[str, str]) -> list[str]:
             if value:
                 flags.append(f"--{name.replace('_', '-')}={value}")
 
+    if pipeline == "glb":
+        if boolean("no_anim"):
+            raise ValueError("Standalone GLB export must include animations; turn off no_anim")
+        conflicts = [name for name in ("fbx", "blend", "shell_fur", "fbx_bake_fur", "pack_textures", "compress_blend")
+                     if boolean(name)]
+        if conflicts:
+            raise ValueError("Standalone GLB export does not accept Blender/FBX options: " + ", ".join(conflicts))
+        # Reuse the optimised v4.5 model writer for its single-file GLB path.
+        pipeline = "v45"
+        opts = dict(opts)
+        opts["no_textures"] = True  # dedicated GLB path is geometry, skin and animation only
+
     if pipeline == "assets":
         mode = named("asset_mode").lower() or "export"
         if mode == "list":
@@ -214,6 +227,8 @@ def command_from_env(env: Mapping[str, str]) -> list[str]:
                 raise ValueError(f"Invalid clips regular expression: {exc}") from exc
         values("lod", "lod_hash", "variant", "parts", "clips", "fps", "root_motion",
                "root_motion_threshold", "tos_json", "names", csv=("variant", "parts"))
+        if not named("root_motion"):
+            flags.append("--root-motion=keep")
         if anim_from := named("anim_from"):
             flags.append(f"--anim-from={_character(anim_from)}")
         for name in ("no_anim", "fbx", "no_tos", "no_guess", "list_characters", "list_variants"):

@@ -64,6 +64,19 @@ python -B export_optimized_models.py .\CacheBundleFiles -c Parmon_10011 -o .\out
 
 This engine targets fast repeated batch conversions: scan caches, texture deduplication, PBR material reconstruction and optional compressed Blender files. It does not generate the newer v5 NLA layout or the assembly-time game-axis orientation; use `python -B -m aniimo.pipeline.extract ...` / the WebUI `all` workflow for those.
 
+### Standalone GLB export and validation
+
+The WebUI workflow `glb` (**Export GLB model**) is the dedicated single-file model path based on the optimised v4.5 writer. It reuses `export_optimized_models.py` with `--no-textures` (no sidecar PNGs) and default `--root-motion keep`, samples every compatible clip, and does not require Blender. The resulting GLB contains skinned meshes, rest skeleton, inverse bind matrices, morph targets when present and animation samplers/channels per clip.
+
+The equivalent direct CLI call is:
+
+```powershell
+python -B export_optimized_models.py .\CacheBundleFiles -c Parmon_10011 -o .\out --no-textures --root-motion keep
+python -B aniimo/pipeline/verify_glb.py --root .\out --report .\out\glb_report.json
+```
+
+The WebUI job runs the validator automatically as its second stage. `glb_report.json` records SHA-256, mesh/skin/joint/vertex counts, animation/sampler/channel totals, names and errors. A malformed GLB, external binary/image URI, invalid reference, missing geometry or skin, or empty animation set is a failed validation. Small JSON metadata (`skeleton.json`, `variant.json`, `names_template.json`, `materials.json`) accompanies each GLB; the textures are intentionally not embedded by this dedicated path. `no_anim`, `fbx`, `blend`, `shell_fur` and texture-packing options are rejected by the GLB workflow; use `v44` or `v45` for those advanced combinations. The `fps`, `clips`, `lod`, `variant`, `parts`, `anim_from` and `root_motion` choices remain available.
+
 ## Shared behavior and safety
 
 - **Input separation.** Input paths are treated as read-only. Caches, temporary files and outputs are placed under the selected output directory. Keep outputs outside the game and source directories.
@@ -84,6 +97,7 @@ The workbench maps its workflow names to the descriptive engines:
 | `v4` | `export_rigged_models.py` |
 | `v44` | `export_shellfur_models.py` |
 | `v45` | `export_optimized_models.py` |
+| `glb` | `export_optimized_models.py` with GLB-only options, followed by `aniimo/pipeline/verify_glb.py` |
 
 `aniimo/engine_runner.py` translates validated UI options to engine arguments, sets the `ANIIMO_*` environment contract and launches without a shell. The v5 workflows (`all`, `scan`, `export`, `platform`, `build`, `actions`, `verify`, `catalog`) do not use these compatibility engines.
 

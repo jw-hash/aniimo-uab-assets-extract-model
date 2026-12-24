@@ -15,10 +15,14 @@
 
 <p align="center"><img src="docs/screenshots/mobile-zh-CN.png" width="31%" alt="移动端：纵向节点"> <img src="docs/screenshots/mobile-log-zh-CN.png" width="31%" alt="移动端：日志抽屉"></p>
 
+![独立 GLB 导出、放大的角色预览网格与自动验证日志](docs/screenshots/character-grid-zh-CN.png)
+
 ## 功能
 
 - **ComfyUI 风格工作区**：暗色点阵背景、彩色端口和依赖线的节点卡片；桌面可折叠、拖动节点，双击标题复位。窄屏自动变为纵向步骤卡，不要求横向拖动。
 - **完整英文与简体中文界面**：工作台默认显示英文。点击顶栏 **中文** 即切换为完整中文界面，也可直接访问 `/?lang=zh-CN`；用 **English** 或 `/?lang=en` 切回。选择保存在浏览器中。控件、占位文本、无障碍标签、校验、任务状态、日志工具、搜索和结果均已本地化；新版 WebUI 服务、调度器与 v5 管线输出英文消息。
+- **可调节大小的节点与角色预览网格**：每个桌面节点右下角有大小调节手柄，可拖动调整宽高，双击复位。角色节点支持列表/网格切换及缩略图大小滑杆，网格视图可使用更大的预览卡片；视图、缩略图大小与节点尺寸会保存在本机浏览器。窄屏保持单列布局。
+- **单独导出 GLB 模型**：选择“单独导出 GLB”即可写出包含网格、骨骼、蒙皮权重、形态键目标及动画片段的二进制 glTF，不需要 Blender；使用改进后的 v4.5 优化引擎，默认保留根运动，专用路径不导出一整套贴图。生成后自动检查 GLB 结构并写出 `glb_report.json`；没有动画或缺少蒙皮的 GLB 会被明确判为验证失败。
 - **独立输入/输出**：分别填写路径、浏览服务端本机目录、检查权限与空间；“自动识别资源”支持 `.uab`、`.bundle` 和带 UnityFS/UnityWeb/UnityRaw 头的文件。
 - **右侧实时日志**：桌面常驻右侧，可拖动左边缘或方向键调宽，支持折叠。手机通过底部“任务与日志”打开全屏滑出层。日志包含时间、阶段、级别、耗时、真实工具输出和错误，支持暂停滚动、下载完整日志。
 - **派生角色自动包含借用动画来源**：仅导出七位外观编号（如 `1059403`）时，会同时导出其五位本体（`10594`）的匹配动画；NPC 联动的 `10781`/`10784` 会包含 `10783` 的动画，避免选择派生角色后得到空 NLA。
@@ -112,12 +116,15 @@ termux-setup-storage   # 仅在需要读共享存储时执行并授权
 | `catalog` | 从已有最终工程重建动作索引 |
 | `assets` | 通用资产提取：导出、列出或按关键词查找 |
 | `v4` / `v44` / `v45` | 传统 GLB/FBX 导出；v44 壳体毛发、v45 优化 Blend 等功能 |
+| `glb` | **独立 GLB**：模型几何＋骨骼/权重＋动画；默认 `keep` 根运动，无需 Blender 或侧车贴图，导出后自动结构校验 |
 
 第一次扫描自动建立索引；再次扫描按文件大小和修改时间增量复用，改变输入、平台或识别策略会自动隔离/失效。不要手动混用不同客户端版本的 ZIP 与旧缓存。项目有缓存但缺少某项中间产物时，先运行合适的阶段或选择 `all`，日志会指出失败阶段与退出代码。
 
 ## 参数与旧版 CLI
 
 界面高级选项包括并发数、`clips` 正则、`fps`、`lod`、`variant`、`parts`、`anim_from`、`root_motion`、`sample`、`sniff`、`verify`、`skip_existing`、`fbx`、`no_anim`、`render`。通用资产可选择 `asset_mode=export/list/find`、`types`、`keyword`、`mesh_json`、`split`、`raw_fallback`、`unity_version`。传统 v44/v45 还接受 `blend`、`pack_textures`、`no_textures`、`all_char_textures`、`no_cache`、`fast_png`、`compress_blend`、`shell_fur`、`fbx_bake_fur`、`fur_layers`、`fur_viewport_layers`、`fur_length`、`fur_density`、`fur_taper`、`fur_cutoff`、`fur_gravity`、`fur_comb`、`fur_root_ao`、`fur_parts`、`fur_materials`、`fur_mask_channel`、`fur_f_channels`、`fur_f_preview`。v4 系列另有 `list_characters`、`list_variants`、`lod_hash`、`no_tos`、`no_guess`、`no_verify`、`root_motion_threshold`。默认值沿用原实现；显式选择优先。
+
+`glb` 工作流复用 v4.5 优化 GLB 写入器。该路径拒绝 `no_anim` 以及 Blender/FBX 选项（`fbx`、`blend`、`shell_fur`、`fbx_bake_fur`、`pack_textures`、`compress_blend`），界面会禁用相关选项。可用 `clips`、`fps`、`lod`、`variant`、`parts`、`anim_from`、`no_tos`、`no_guess`、`root_motion` 等；专用路径固定跳过侧车贴图。结果位于 `<角色>_<变体>/*.glb`，并伴随 `skeleton.json`、`variant.json`、`names_template.json`、`materials.json`。`glb_report.json` 记录哈希、网格/皮肤/骨骼数量以及动画、采样器、通道数量。外部 URI、无效引用、无可用几何、无蒙皮网格或空动画列表均会判为失败。
 
 `--tos-json`、`--names`、`--tex-dir`、任意本机文件及调试开关不开放给浏览器，需要时直接使用命名清晰的命令行引擎：
 
@@ -162,6 +169,8 @@ PlatformFix/              PlatformData 归档与映射
 *.zip                     UnityPy 分片资源
 V5/NLA120/                最终保持游戏 X 轴的 120 fps 独立 NLA 工程及报告
 V5/.work/base/Blender/    隐藏的增量构建缓存，不单独发布或提供下载
+`glb_report.json`          独立 GLB 的结构校验报告
+<角色>_<变体>/*.glb        含模型、骨骼、蒙皮与动画的独立 GLB
 .tmp/                     单任务临时目录，不提供下载
 ```
 
@@ -177,6 +186,8 @@ V5/.work/base/Blender/    隐藏的增量构建缓存，不单独发布或提供
 - Windows 上用真实 UnityPy 处理 **47 个实际样本包**：首次扫描与增量复用经管线测试，WebUI 的扫描→导出→平台材质任务完成；选择角色 `10011` 得到 10 网格、158 材质、1 Avatar、129 段动作、4 张纹理的缓存（这是从 47 个样本包提取的子集，不是客户端全库）。
 - 在 `1059403` 上验证直接游戏方向输出：选择性导出补回 105 条父级来源动画，装配生成 98 个动作，98 条 NLA 全部通过采样；网格局部坐标与旧修正版完全一致，Walk 轨道能驱动蒙皮产生约 1.50 场景单位的顶点位移。
 - 用真实浏览器验收 1440 px 桌面、390 px 手机、右侧日志、移动端抽屉、目录预检、节点折叠、结果列表和接口加载。CI 配置覆盖 Windows/Linux/macOS 的 Python 3.11/3.13；实际 CI 状态以推送后的 Actions 页面为准。
+
+- 已在真实角色 `10011` 上执行独立 GLB 路径：输出 2 个网格、2 个蒙皮、56 个关节、123 个动画，嵌入数据约 8.24 MB，校验通过且没有外部 URI；单元测试也确认损坏的引用和缺失动画会被拒绝。
 
 **未验证：**真实 Android 客户端完整资源、全部 ASTC/ETC2 贴图、Android 真机上的 Termux 完整依赖安装、macOS 实际 Blender 启动、所有 v4.4/v4.5 参数组合。没有可运行的 Blender 时不会伪造 Blender 输出。定位为可扩展的本地工具，不保证所有游戏版本、设备或资源部件完全相同。完整 CLI 参考见 [docs/CLI_REFERENCE.md](docs/CLI_REFERENCE.md)，入口是 [webui.py](webui.py)、[aniimo/server.py](aniimo/server.py)、[aniimo/jobs.py](aniimo/jobs.py) 和 [aniimo/pipeline](aniimo/pipeline)。
 

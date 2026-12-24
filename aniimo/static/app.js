@@ -8,6 +8,14 @@ const pathFields = ["input-dir", "output-dir", "asset-platform"];
 const active = new Set(["queued", "pending", "running", "cancelling", "canceling"]);
 const labels = {queued:"Queued",pending:"Pending",running:"Running",cancelling:"Cancelling",canceling:"Cancelling",cancelled:"Cancelled",canceled:"Cancelled",succeeded:"Succeeded",success:"Succeeded",complete:"Completed",completed:"Completed",done:"Completed",failed:"Failed",error:"Failed",interrupted:"Interrupted"};
 const state = { characters:null, selected:new Set(), jobs:[], jobId:"", stream:null, nextEvent:0, results:false, browser:null, browseSeq:0, jobSeq:0, resultSeq:0, pathSeq:0, charSeq:0, timer:null, reconnect:null, drawerTrigger:null, mobile:false };
+const CHAR_VIEW_KEY = "aniimo-char-view", CHAR_THUMB_KEY = "aniimo-char-thumb";
+const CHAR_THUMB_MIN = 56, CHAR_THUMB_MAX = 180, CHAR_THUMB_DEFAULT = 96;
+let charView = "grid", charThumb = CHAR_THUMB_DEFAULT;
+try {
+  if (localStorage.getItem(CHAR_VIEW_KEY) === "list") charView = "list";
+  const savedThumb = Number(localStorage.getItem(CHAR_THUMB_KEY));
+  if (Number.isFinite(savedThumb) && savedThumb >= CHAR_THUMB_MIN && savedThumb <= CHAR_THUMB_MAX) charThumb = Math.round(savedThumb);
+} catch (_) {}
 
 function element(tag, text, className) {
   const el = document.createElement(tag);
@@ -160,6 +168,31 @@ function updateCharacterCount() {
   $("character-count").textContent = state.characters === null ? t("Not loaded") : t("Selected {n} / {total}", {n:state.selected.size, total:state.characters.length});
   updatePipelineSummary();
 }
+function setCharacterView(view, persist = true) {
+  charView = view === "list" ? "list" : "grid";
+  const target = $("characters");
+  target.classList.toggle("grid-view", charView === "grid");
+  target.classList.toggle("list-view", charView === "list");
+  target.dataset.view = charView;
+  $("char-view-grid").setAttribute("aria-pressed", String(charView === "grid"));
+  $("char-view-list").setAttribute("aria-pressed", String(charView === "list"));
+  if (persist) { try { localStorage.setItem(CHAR_VIEW_KEY, charView); } catch (_) {} }
+}
+function setCharacterThumb(value, persist = true) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return;
+  charThumb = Math.round(Math.max(CHAR_THUMB_MIN, Math.min(CHAR_THUMB_MAX, parsed)));
+  document.documentElement.style.setProperty("--char-thumb", `${charThumb}px`);
+  const slider = $("char-thumb-size");
+  slider.value = String(charThumb);
+  slider.setAttribute("aria-valuetext", `${charThumb} px`);
+  $("char-thumb-size-value").textContent = `${charThumb} px`;
+  if (persist) { try { localStorage.setItem(CHAR_THUMB_KEY, String(charThumb)); } catch (_) {} }
+}
+function initCharacterControls() {
+  setCharacterView(charView, false);
+  setCharacterThumb(charThumb, false);
+}
 function renderCharacters() {
   const visible = visibleCharacters();
   updateCharacterCount();
@@ -170,13 +203,25 @@ function renderCharacters() {
   $("characters").replaceChildren(...visible.map(character => {
     const id = String(character.id), label = element("label", null, "character"), input = element("input");
     input.type = "checkbox"; input.checked = state.selected.has(id);
-    input.addEventListener("change", () => { if (input.checked) state.selected.add(id); else state.selected.delete(id); updateCharacterCount(); });
+    input.setAttribute("aria-label", character.name ? `${character.name} (${id})` : id);
+    label.dataset.characterId = id;
+    label.classList.toggle("selected", input.checked);
+    input.addEventListener("change", () => {
+      if (input.checked) state.selected.add(id); else state.selected.delete(id);
+      label.classList.toggle("selected", input.checked);
+      updateCharacterCount();
+    });
     label.append(input);
+    const media = element("span", null, "character-media");
+    media.setAttribute("aria-hidden", "true");
     const image = localURL(character.image);
     if (image) {
-      const img = element("img"); img.alt = ""; img.loading = "lazy"; img.src = image; img.addEventListener("error", () => img.remove()); label.append(img);
-    }
-    const info = element("span");
+      const img = element("img"); img.alt = ""; img.loading = "lazy"; img.src = image;
+      img.addEventListener("error", () => { img.remove(); media.classList.add("no-image"); media.textContent = "◈"; });
+      media.append(img);
+    } else { media.classList.add("no-image"); media.textContent = "◈"; }
+    label.append(media);
+    const info = element("span", null, "character-info");
     const count = value => Array.isArray(value) ? value.length : value ?? "—";
     info.append(element("strong",character.name || id),element("small",`${id} · ${t("Meshes {meshes} · Animations {clips}", {meshes:count(character.meshes), clips:count(character.clips)})}`));
     label.append(info);
@@ -203,18 +248,45 @@ function scenarioName() {
   const selected = document.querySelector('input[name="pipeline"]:checked');
   return selected.value === "custom" ? $("custom-pipeline").selectedOptions[0].textContent : selected.closest("label").querySelector("strong").textContent;
 }
+// The GLB workflow always embeds the skeleton and animations and cannot write
+// other output formats. Keep these switches visible but disabled while it is
+// selected, and clear any earlier choices so no stale option leaks into a job.
+const GLB_BLOCKED_OPTIONS = ["no_anim", "fbx", "blend", "pack_textures", "compress_blend", "shell_fur", "fbx_bake_fur"];
+function applyGlbOptionState(glb) {
+  for (const field of document.querySelectorAll("[data-option]")) {
+    if (!GLB_BLOCKED_OPTIONS.includes(field.dataset.option)) continue;
+    const label = field.closest("label");
+    if (glb) {
+      field.checked = false;
+      field.disabled = true;
+      field.title = t("Not available for GLB export");
+      if (label) { label.classList.add("option-disabled"); label.title = t("Not available for GLB export"); }
+    } else {
+      field.disabled = false;
+      field.removeAttribute("title");
+      if (label) { label.classList.remove("option-disabled"); label.removeAttribute("title"); }
+    }
+  }
+}
 function updatePipelineSummary() {
-  $("custom-scene").hidden = document.querySelector('input[name="pipeline"]:checked').value !== "custom";
+  const value = document.querySelector('input[name="pipeline"]:checked').value;
+  $("custom-scene").hidden = value !== "custom";
+  const glb = value === "glb";
+  $("glb-hint").hidden = !glb;
+  applyGlbOptionState(glb);
   $("submit-summary").textContent = `${scenarioName()} · ${state.selected.size ? t("Selected {n} characters", {n:state.selected.size}) : t("All characters")}`;
 }
 function config() {
   const options = {};
   for (const field of document.querySelectorAll("[data-option]")) {
+    if (field.disabled) continue;
     const key = field.dataset.option, value = field.value.trim();
     if (field.type === "checkbox") { if (field.checked) options[key] = true; }
     else if (value) options[key] = field.type === "number" ? field.valueAsNumber : field.hasAttribute("data-boolean") ? value === "true" : value;
   }
-  return {...paths(), pipeline:pipeline(), characters:[...state.selected], jobs:$("workers").value ? $("workers").valueAsNumber : state.mobile ? 1 : 2, options};
+  const selectedPipeline = pipeline();
+  if (selectedPipeline === "glb") for (const key of GLB_BLOCKED_OPTIONS) delete options[key];
+  return {...paths(), pipeline:selectedPipeline, characters:[...state.selected], jobs:$("workers").value ? $("workers").valueAsNumber : state.mobile ? 1 : 2, options};
 }
 
 function drawer(show) {
@@ -407,6 +479,10 @@ $("load-characters").addEventListener("click", loadCharacters);
 $("character-search").addEventListener("input", renderCharacters);
 $("select-characters").addEventListener("click", () => { visibleCharacters().forEach(character => state.selected.add(String(character.id))); renderCharacters(); });
 $("clear-characters").addEventListener("click", () => { state.selected.clear(); renderCharacters(); });
+$("char-view-grid").addEventListener("click", () => setCharacterView("grid"));
+$("char-view-list").addEventListener("click", () => setCharacterView("list"));
+$("char-thumb-size").addEventListener("input", event => setCharacterThumb(event.target.value));
+$("char-thumb-size").addEventListener("change", event => setCharacterThumb(event.target.value));
 document.querySelectorAll('[name="pipeline"], #custom-pipeline').forEach(input => input.addEventListener("change", updatePipelineSummary));
 $("workflow").addEventListener("submit", event => {
   event.preventDefault();
@@ -484,6 +560,139 @@ document.querySelectorAll(".node>header").forEach(header => {
   }
 });
 
+// Resize nodes from a bottom-right grip. Pointer deltas are absolute from the
+// pointer-down position and the node's layout width/height, so a prior header
+// drag (a CSS translate) cannot skew the result. Sizes persist per stable
+// heading id and apply only on desktop (>=1051px).
+const NODE_SIZE_KEY = "aniimo-node-sizes";
+const NODE_MIN_WIDTH = 260, NODE_MIN_HEIGHT = 120, NODE_VIEWPORT_MARGIN = 24;
+const nodeDesktop = window.matchMedia("(min-width:1051px)");
+function loadNodeSizes() {
+  try {
+    const data = JSON.parse(localStorage.getItem(NODE_SIZE_KEY) || "{}");
+    if (!data || typeof data !== "object" || Array.isArray(data)) return {};
+    const sizes = {};
+    for (const [key, size] of Object.entries(data)) {
+      if (!size || typeof size !== "object") continue;
+      const width = Number(size.width), height = Number(size.height);
+      if (Number.isFinite(width) && Number.isFinite(height) && width >= NODE_MIN_WIDTH && height >= NODE_MIN_HEIGHT) sizes[key] = {width: Math.round(width), height: Math.round(height)};
+    }
+    return sizes;
+  } catch (_) { return {}; }
+}
+let nodeSizes = loadNodeSizes();
+function saveNodeSizes() { try { localStorage.setItem(NODE_SIZE_KEY, JSON.stringify(nodeSizes)); } catch (_) {} }
+function nodeKey(node) { return node.getAttribute("aria-labelledby") || node.querySelector("h2[id]")?.id || ""; }
+function clampNodeSize(width, height) {
+  const maxWidth = Math.max(NODE_MIN_WIDTH, window.innerWidth - NODE_VIEWPORT_MARGIN);
+  const maxHeight = Math.max(NODE_MIN_HEIGHT, window.innerHeight - NODE_VIEWPORT_MARGIN);
+  return {width: Math.round(Math.max(NODE_MIN_WIDTH, Math.min(maxWidth, width))), height: Math.round(Math.max(NODE_MIN_HEIGHT, Math.min(maxHeight, height)))};
+}
+function applyNodeSize(node, size) {
+  if (!size) return;
+  const next = clampNodeSize(size.width, size.height);
+  node.style.width = `${next.width}px`;
+  node.style.height = `${next.height}px`;
+  node.classList.add("resized");
+}
+function clearNodeSize(node) { node.style.width = ""; node.style.height = ""; node.classList.remove("resized"); }
+function resetNodeSize(node) {
+  clearNodeSize(node);
+  const key = nodeKey(node);
+  if (key && Object.hasOwn(nodeSizes, key)) { delete nodeSizes[key]; saveNodeSizes(); }
+}
+function applyStoredNodeSizes() {
+  if (!nodeDesktop.matches) return;
+  for (const node of document.querySelectorAll(".node")) {
+    const size = nodeSizes[nodeKey(node)];
+    if (size) applyNodeSize(node, size);
+  }
+}
+function initNodeResizing() {
+  for (const node of document.querySelectorAll(".node")) {
+    const key = nodeKey(node);
+    if (!key) continue;
+    const handle = element("button", null, "node-resize");
+    handle.type = "button";
+    handle.dataset.nodeResize = key;
+    handle.title = t("Drag to resize; double-click to reset");
+    handle.setAttribute("aria-label", t("Resize {name}", {name: node.querySelector("h2")?.textContent || key}));
+    node.append(handle);
+    let resize = null;
+    const restoreBefore = current => {
+      if (current.before) applyNodeSize(node, current.before); else clearNodeSize(node);
+    };
+    const cleanupResize = () => {
+      window.removeEventListener("pointermove", move, true);
+      window.removeEventListener("pointerup", up, true);
+      window.removeEventListener("pointercancel", cancel, true);
+      window.removeEventListener("keydown", escapeDrag, true);
+      window.removeEventListener("blur", blur);
+      node.classList.remove("resizing");
+      document.body.classList.remove("node-resizing");
+    };
+    const finishResize = save => {
+      const current = resize;
+      if (!current) return;
+      resize = null;
+      cleanupResize();
+      if (save && current.moved) { nodeSizes[key] = {width: current.width, height: current.height}; saveNodeSizes(); }
+    };
+    function move(event) {
+      if (!resize || event.pointerId !== resize.id) return;
+      const dx = event.clientX - resize.x, dy = event.clientY - resize.y;
+      if (!resize.moved && Math.abs(dx) + Math.abs(dy) < 3) return;
+      resize.moved = true;
+      const next = clampNodeSize(resize.originWidth + dx, resize.originHeight + dy);
+      resize.width = next.width; resize.height = next.height;
+      node.style.width = `${next.width}px`;
+      node.style.height = `${next.height}px`;
+      node.classList.add("resized", "resizing");
+    }
+    function up(event) { if (resize && event.pointerId === resize.id) finishResize(true); }
+    function cancel(event) { if (resize && event.pointerId === resize.id) { restoreBefore(resize); finishResize(false); } }
+    function blur() { if (resize) finishResize(true); }
+    function escapeDrag(event) {
+      if (!resize || event.key !== "Escape") return;
+      event.preventDefault(); event.stopPropagation();
+      restoreBefore(resize); finishResize(false);
+    }
+    handle.addEventListener("pointerdown", event => {
+      if (!nodeDesktop.matches || event.button !== 0 || resize) return;
+      event.stopPropagation();
+      const rect = node.getBoundingClientRect();
+      const before = nodeSizes[key] ? {...nodeSizes[key]} : null;
+      resize = {id:event.pointerId, x:event.clientX, y:event.clientY, originWidth:rect.width, originHeight:rect.height, width:rect.width, height:rect.height, moved:false, before};
+      node.classList.add("resizing");
+      document.body.classList.add("node-resizing");
+      window.addEventListener("pointermove", move, true);
+      window.addEventListener("pointerup", up, true);
+      window.addEventListener("pointercancel", cancel, true);
+      window.addEventListener("keydown", escapeDrag, true);
+      window.addEventListener("blur", blur);
+    });
+    handle.addEventListener("dblclick", event => {
+      event.preventDefault(); event.stopPropagation();
+      if (nodeDesktop.matches) resetNodeSize(node);
+    });
+    handle.addEventListener("keydown", event => {
+      if (!nodeDesktop.matches) return;
+      if (event.key === "Escape" || event.key === "Home") {
+        event.preventDefault(); event.stopPropagation();
+        resetNodeSize(node); return;
+      }
+      const step = {ArrowRight:[1, 0], ArrowLeft:[-1, 0], ArrowDown:[0, 1], ArrowUp:[0, -1]}[event.key];
+      if (!step) return;
+      event.preventDefault(); event.stopPropagation();
+      const rect = node.getBoundingClientRect(), delta = event.shiftKey ? 40 : 16;
+      const next = clampNodeSize(rect.width + step[0] * delta, rect.height + step[1] * delta);
+      applyNodeSize(node, next);
+      nodeSizes[key] = next; saveNodeSizes();
+    });
+  }
+  applyStoredNodeSizes();
+}
+
 // Drag the sidebar edge, or use keyboard arrows. Width is kept in this browser.
 const logWidth = {min:300, max:640};
 function setLogWidth(value) {
@@ -510,12 +719,19 @@ $("log-resizer").addEventListener("keydown", event => {
 });
 let wasDesktop = window.matchMedia("(min-width:1051px)").matches;
 window.addEventListener("resize", () => {
-  const desktop = window.matchMedia("(min-width:1051px)").matches;
-  if (desktop) { if (!document.body.classList.contains("log-collapsed")) drawer(true); }
-  else if (wasDesktop) drawer(false);
+  const desktop = nodeDesktop.matches;
+  if (desktop) {
+    applyStoredNodeSizes();
+    if (!document.body.classList.contains("log-collapsed")) drawer(true);
+  } else {
+    for (const node of document.querySelectorAll(".node")) clearNodeSize(node);
+    if (wasDesktop) drawer(false);
+  }
   wasDesktop = desktop;
 });
 
+initCharacterControls();
+initNodeResizing();
 updatePipelineSummary();
 $("language-toggle").textContent = language === "zh-CN" ? "English" : "中文";
 $("language-toggle").addEventListener("click", () => {

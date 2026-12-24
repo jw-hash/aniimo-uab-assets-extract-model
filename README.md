@@ -15,6 +15,8 @@
 
 <p align="center"><img src="docs/screenshots/mobile.png" width="31%" alt="Mobile layout with vertically stacked nodes"> <img src="docs/screenshots/mobile-log.png" width="31%" alt="Mobile task and log drawer"></p>
 
+![Standalone GLB export, zoomed character grid and automatic GLB validation log](docs/screenshots/character-grid.png)
+
 ## Contents
 
 - [Features](#features)
@@ -30,6 +32,8 @@
 ## Features
 
 - **ComfyUI-inspired workspace.** A dark dotted canvas with colour-coded ports, dependency lines and node cards. Desktop nodes can be collapsed and dragged; double-click a header to reset its position. Narrow screens switch to a single-column sequence of step cards, so the workflow does not require horizontal panning.
+- **Resizable nodes and character preview grid.** Every desktop node has a bottom-right grip for adjusting its width and height; double-click the grip to reset. The character node supports a list/grid switch and a thumbnail zoom slider, with larger preview tiles in grid view. View choice, thumbnail size and per-node dimensions are remembered in this browser. On narrow screens the workflow stays single-column.
+- **Standalone GLB export.** Choose **Export GLB model** to write self-contained binary glTF models containing the mesh geometry, skeleton, skin weights, blend-shape targets and sampled animation clips. It reuses the improved v4.5 optimised engine without requiring Blender, preserves root motion by default and skips texture sidecars for speed. After export, a structural validator checks the binary and writes `glb_report.json`; a GLB without an animation fails validation instead of being reported as complete.
 - **Complete English and Simplified Chinese interfaces.** The workbench starts in English. Use **中文** in the top bar to switch immediately to the complete Chinese interface (or open `/?lang=zh-CN`; use `/?lang=en` or the **English** button to switch back). The choice is remembered in the browser. Controls, placeholders, accessibility labels, validation, job statuses, log chrome, search and results are localised; the new WebUI service, scheduler and v5 pipeline emit English messages.
 - **Independent input and output paths.** Enter each path, browse directories visible to the local service, and check permissions and free space. Sniffing recognises `.uab`, `.bundle`, and files beginning with UnityFS, UnityWeb or UnityRaw headers. Both fields start empty and are never prefilled with a local username.
 - **Live log on the right.** On desktop the log stays docked on the right. Drag its left edge (or use the arrow keys / Home) to resize it, or collapse it. On phones, **任务与日志** (*Tasks and logs*) opens a full-screen drawer. Entries include time, stage, severity, elapsed time, real tool output and errors. Auto-scroll can be paused and the complete log downloaded.
@@ -145,6 +149,7 @@ Open `http://127.0.0.1:8765/` in the phone's browser. Native build requirements 
 | `catalog` | Rebuild animation and character indexes from existing final projects |
 | `assets` | Generic asset extractor: export, list, or search by keyword |
 | `v4` / `v44` / `v45` | Traditional GLB/FBX exporters, including v4.4 shell fur and v4.5 optimised Blend options |
+| `glb` | **Standalone GLB:** model geometry + skeleton/weights + animations; default `keep` root motion, no Blender or sidecar textures, automatic post-export GLB validation |
 
 The first scan builds the index; later scans reuse entries incrementally by file size and modification time. Changing the input, platform or sniff setting isolates or invalidates incompatible state. Do not manually mix ZIP shards from different client versions with an old cache. If a project has caches but is missing an intermediate, run the proper stage first or choose `all`; the log identifies the failed stage and exit code.
 
@@ -153,6 +158,8 @@ The first scan builds the index; later scans reuse entries incrementally by file
 Advanced WebUI fields include workers, the `clips` regular expression, `fps`, `lod`, `variant`, `parts`, `anim_from`, `root_motion`, `sample`, `sniff`, `verify`, `skip_existing`, `fbx`, `no_anim` and `render`.
 
 For generic assets, `asset_mode` accepts `export`, `list` or `find`. Related options are `types`, `keyword`, `mesh_json`, `split`, `raw_fallback` and `unity_version`.
+
+The `glb` workflow uses the optimised v4.5 GLB writer. For that workflow `no_anim` and Blender/FBX options (`fbx`, `blend`, `shell_fur`, `fbx_bake_fur`, `pack_textures`, `compress_blend`) are rejected or disabled in the UI. Useful options are `clips` (regular-expression animation filter), `fps`, `lod`, `variant`, `parts`, `anim_from`, `no_textures` (always on for this dedicated path), `no_tos`, `no_guess` and `root_motion` (`keep` default; `xz` or `all` available). Output lands in the project as `<character>_<variant>/*.glb` plus lightweight `skeleton.json`, `variant.json`, `names_template.json` and `materials.json` metadata. `glb_report.json` records SHA-256, mesh/skin/joint counts, animation/sampler/channel counts, names and any validation errors. External URIs, invalid references, missing geometry or unskinned meshes, and empty animation lists fail verification.
 
 The v4.4/v4.5 exporters additionally accept:
 
@@ -208,6 +215,8 @@ PlatformFix/                  PlatformData archive and mappings
 *.zip                         UnityPy resource shards
 V5/NLA120/                    Final game-oriented 120 fps projects with independent NLA tracks and reports
 V5/.work/base/Blender/        Hidden incremental-build cache; not a second deliverable or downloadable result
+glb_report.json               Structural verification of standalone GLB exports
+<character>_<variant>/*.glb   Standalone models with skins and animations (dedicated GLB / v4.5 pipeline)
 .tmp/                         Per-job temporary directory; not exposed for download
 ```
 
@@ -224,6 +233,7 @@ The repository records these concrete checks:
 - Python unit tests cover directory nesting, path and option validation, browse boundaries, cross-site rejection, launch-token authentication, queuing, event cursors and interruption recovery. They also assert that intermediates live under the hidden `.work` path.
 - On Windows, a small real fixture of **47 bundles** was scanned through UnityPy and incrementally rescanned. A WebUI task completed scan → export → PlatformData resolution. Selecting character `10011` yielded a cache with 10 meshes, 158 materials, one Avatar, 129 source clips and four textures. This is a subset extracted from the fixture, not the full game library.
 - A fresh extraction cache was built into `10011` through the WebUI. Reopening the result verified **123 independent NLA tracks**, 120 fps, every track starting at frame 1. The direct game-orientation path was verified on `1059403`: selective export recovered the 105 parent-source clips, assembly produced 98 actions, all 98 tracks passed frame sampling, the local mesh coordinates matched the previously corrected orientation exactly, and a Walk track changed evaluated vertices by about 1.50 scene units. Cancelling a traditional asset search was followed by confirmation that the child process exited.
+- The standalone GLB path was executed on real character `10011`: the binary contained 2 meshes, 2 skins, 56 joints, 123 animations and 8.24 MB of embedded data. The validator accepted it with no external URIs and rejected deliberately broken references and missing animations in unit tests.
 - A real browser completed the desktop 1440 px and mobile 390 px checks of the right-hand live log, mobile drawer, path preflight, node collapse, results list and API loading. Node dragging was checked against pointer displacement on consecutive drags and double-click reset. The configured CI matrix covers Windows, Linux and macOS with Python 3.11 and 3.13; consult the Actions page for the result of the latest commit.
 
 **Not verified:** complete extraction of real Android client resources, every ASTC/ETC2 texture variant, a complete Termux dependency installation on a physical Android device, starting Blender on macOS, or every option combination in v4.4/v4.5. No Blender output is fabricated when Blender is absent. This is an extendable local tool and does not promise that every game version, device or asset part behaves identically.
